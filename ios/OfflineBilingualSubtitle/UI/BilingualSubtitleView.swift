@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 字幕首頁：上方選翻譯方向，中間是雙語字幕（新的在下面），下方是麥克風與字級、逐字稿
+/// 字幕首頁：上方選來源語言／雙向互譯／目標譯文與純記錄，中間是字幕區（支援選取複製與多選匯出），下方是麥克風與字級、逐字稿
 struct BilingualSubtitleView: View {
     @ObservedObject var viewModel: SubtitleViewModel
     @EnvironmentObject private var settings: AppSettings
@@ -10,7 +10,10 @@ struct BilingualSubtitleView: View {
     @State private var showSettings = false
     @State private var showImporter = false
     @State private var showClearConfirm = false
+    @State private var showExportSheet = false
     @State private var followLatest = true
+    @State private var isSelectionMode = false
+    @State private var selectedIds: Set<Int64> = []
 
     private var s: Strings { settings.strings }
     private var isLandscape: Bool { verticalSizeClass == .compact }
@@ -38,10 +41,35 @@ struct BilingualSubtitleView: View {
         .onChange(of: viewModel.toast) { toast in
             if let toast { UIAccessibility.post(notification: .announcement, argument: toastText(toast)) }
         }
+        .onChange(of: viewModel.entries.count) { count in
+            if count == 0 {
+                isSelectionMode = false
+                selectedIds.removeAll()
+            } else if !selectedIds.isEmpty {
+                let valid = Set(viewModel.entries.map(\.id))
+                selectedIds = selectedIds.intersection(valid)
+            }
+        }
         .sheet(isPresented: $showSettings) {
             SettingsView(viewModel: viewModel)
                 .environmentObject(settings)
                 .environment(\.locale, settings.uiLanguage.locale)
+        }
+        .sheet(isPresented: $showExportSheet) {
+            ExportOptionsSheet(
+                viewModel: viewModel,
+                isSelectionMode: isSelectionMode,
+                selectedIds: selectedIds,
+                s: s,
+                onEnterSelectionMode: {
+                    showExportSheet = false
+                    isSelectionMode = true
+                    if selectedIds.isEmpty {
+                        selectedIds = Set(viewModel.entries.map(\.id))
+                    }
+                }
+            )
+            .environment(\.locale, settings.uiLanguage.locale)
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data, .item], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
@@ -63,21 +91,25 @@ struct BilingualSubtitleView: View {
 
     private var portraitLayout: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text(s.appTitle)
-                    .font(.title3.weight(.bold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .accessibilityAddTraits(.isHeader)
-                OfflineBadge(text: s.offlineBadge)
-                Spacer(minLength: 8)
-                settingsButton
+            if isSelectionMode {
+                selectionTopBar
+            } else {
+                HStack(spacing: 10) {
+                    Text(s.appTitle)
+                        .font(.title3.weight(.bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .accessibilityAddTraits(.isHeader)
+                    OfflineBadge(text: s.offlineBadge)
+                    Spacer(minLength: 8)
+                    settingsButton
+                }
+                .padding(.leading, 20)
+                .padding(.trailing, 8)
+                .padding(.top, 4)
             }
-            .padding(.leading, 20)
-            .padding(.trailing, 8)
-            .padding(.top, 4)
 
-            DirectionCard(viewModel: viewModel, s: s)
+            LanguageSelectorCard(viewModel: viewModel, s: s)
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
 
@@ -106,8 +138,11 @@ struct BilingualSubtitleView: View {
     private var landscapeLayout: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                DirectionCard(viewModel: viewModel, s: s)
-                    .frame(maxWidth: 480)
+                if isSelectionMode {
+                    selectionTopBar
+                }
+                LanguageSelectorCard(viewModel: viewModel, s: s)
+                    .frame(maxWidth: 520)
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                 bannerStack
@@ -133,6 +168,57 @@ struct BilingualSubtitleView: View {
             }
             .frame(width: 96)
         }
+    }
+
+    private var selectionTopBar: some View {
+        let allSelected = selectedIds.count == viewModel.entries.count && !viewModel.entries.isEmpty
+        return HStack(spacing: 10) {
+            Button {
+                isSelectionMode = false
+                selectedIds.removeAll()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Theme.textPrimary)
+                    .frame(width: 34, height: 34)
+            }
+            Text(s.selectedProgress(selectedIds.count, viewModel.entries.count))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button(allSelected ? s.deselectAll : s.selectAll) {
+                if allSelected {
+                    selectedIds.removeAll()
+                } else {
+                    selectedIds = Set(viewModel.entries.map(\.id))
+                }
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundColor(Theme.accent)
+
+            Button {
+                viewModel.copyTranscriptToClipboard(selectedIds: selectedIds)
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(selectedIds.isEmpty ? Theme.textSecondary : Theme.textPrimary)
+                    .frame(width: 34, height: 34)
+            }
+            .disabled(selectedIds.isEmpty)
+
+            Button {
+                showExportSheet = true
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(selectedIds.isEmpty ? Theme.textSecondary : Theme.accent)
+                    .frame(width: 34, height: 34)
+            }
+            .disabled(selectedIds.isEmpty)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Theme.card)
     }
 
     // MARK: - 按鈕
@@ -181,6 +267,7 @@ struct BilingualSubtitleView: View {
         MicButton(
             isListening: viewModel.isListening,
             isEnabled: viewModel.isListening || viewModel.canStartListening,
+            isRecordOnly: viewModel.isRecordOnly,
             label: viewModel.isListening ? s.micStop : s.micStart,
             diameter: diameter
         ) {
@@ -195,6 +282,17 @@ struct BilingualSubtitleView: View {
                 viewModel.copyTranscriptToClipboard()
             } label: {
                 Label(s.copyAll, systemImage: "doc.on.doc")
+            }
+            Button {
+                isSelectionMode = true
+                selectedIds = Set(viewModel.entries.map(\.id))
+            } label: {
+                Label(s.selectCaptions, systemImage: "checklist")
+            }
+            Button {
+                showExportSheet = true
+            } label: {
+                Label(s.exportOptions, systemImage: "slider.horizontal.3")
             }
             Button {
                 ShareSheet.present(text: viewModel.transcriptText())
@@ -241,7 +339,6 @@ struct BilingualSubtitleView: View {
         }
     }
 
-    /// 「檔案」App 裡看到的資料夾路徑
     private func filesPath(_ folder: String) -> String {
         s.filesPath(appName, folder)
     }
@@ -274,26 +371,29 @@ struct BilingualSubtitleView: View {
         if let importing = viewModel.importingModelName {
             list.append(Banner(id: "import", kind: .progress, title: s.importingModel, trailing: importing))
         }
-        switch viewModel.llmStatus {
-        case .loading(let model):
-            list.append(Banner(id: "llm", kind: .progress, title: s.loadingTranslationModel,
-                               detail: s.loadingTranslationDetail, trailing: model))
-        case .missing:
-            list.append(Banner(id: "llm", kind: .warning, title: s.translationModelMissing,
-                               detail: s.translationModelMissingDetail, actionTitle: s.importModel, action: importModel))
-        case .allTooLarge(let count):
-            list.append(Banner(id: "llm", kind: .warning, title: s.translationModelMissing,
-                               detail: s.translationModelsTooLarge(count, memoryBudgetText),
-                               actionTitle: s.importModel, action: importModel))
-        case .notEnoughMemory(let model, let need):
-            list.append(Banner(id: "llm", kind: .warning, title: s.translationModelMissing,
-                               detail: s.notEnoughMemory(model, DeviceMemoryProfile.gbText(need), memoryBudgetText),
-                               actionTitle: s.importModel, action: importModel))
-        case .failed(let failure):
-            list.append(Banner(id: "llm", kind: .error, title: s.translationModelFailed,
-                               detail: failure.message(s), actionTitle: s.importModel, action: importModel))
-        case .idle, .ready:
-            break
+        // 純記錄模式不強制提示缺少翻譯模型
+        if !viewModel.isRecordOnly {
+            switch viewModel.llmStatus {
+            case .loading(let model):
+                list.append(Banner(id: "llm", kind: .progress, title: s.loadingTranslationModel,
+                                   detail: s.loadingTranslationDetail, trailing: model))
+            case .missing:
+                list.append(Banner(id: "llm", kind: .warning, title: s.translationModelMissing,
+                                   detail: s.translationModelMissingDetail, actionTitle: s.importModel, action: importModel))
+            case .allTooLarge(let count):
+                list.append(Banner(id: "llm", kind: .warning, title: s.translationModelMissing,
+                                   detail: s.translationModelsTooLarge(count, memoryBudgetText),
+                                   actionTitle: s.importModel, action: importModel))
+            case .notEnoughMemory(let model, let need):
+                list.append(Banner(id: "llm", kind: .warning, title: s.translationModelMissing,
+                                   detail: s.notEnoughMemory(model, DeviceMemoryProfile.gbText(need), memoryBudgetText),
+                                   actionTitle: s.importModel, action: importModel))
+            case .failed(let failure):
+                list.append(Banner(id: "llm", kind: .error, title: s.translationModelFailed,
+                                   detail: failure.message(s), actionTitle: s.importModel, action: importModel))
+            case .idle, .ready:
+                break
+            }
         }
 
         if let notice = viewModel.notice {
@@ -312,7 +412,6 @@ struct BilingualSubtitleView: View {
         return list
     }
 
-    /// 手機上顯示的 App 名稱（「檔案」App 的資料夾名稱與 iPhone 設定裡的名稱都依手機語言）
     private var appName: String {
         let info = Bundle.main.localizedInfoDictionary ?? Bundle.main.infoDictionary ?? [:]
         return (info["CFBundleDisplayName"] as? String) ?? s.appTitle
@@ -323,6 +422,8 @@ struct BilingualSubtitleView: View {
         case .micDenied: return s.micDenied(appName)
         case .micNeeded: return s.micNeeded(appName)
         case .speechNotReady: return s.speechNotReady
+        case .recordOnlyNeedsTarget: return s.recordOnlyNeedsTarget
+        case .noLlmForRetry: return s.noLlmForRetry
         case .cannotStartListening(let failure): return s.cannotStartListening(failure.message(s))
         case .cannotResumeListening(let failure): return s.cannotResumeListening(failure.message(s))
         case .notEnoughMemory(let model, let need):
@@ -334,35 +435,48 @@ struct BilingualSubtitleView: View {
     private func toastText(_ toast: Toast) -> String {
         switch toast {
         case .copiedTranscript: return s.copiedTranscript
+        case .copiedSentence: return s.copiedSentence
         case .importedAndLoaded(let name): return s.importedAndLoaded(name)
         }
     }
 
-    // MARK: - 字幕
+    // MARK: - 字幕區
 
     private func captionArea(showIllustration: Bool) -> some View {
         GeometryReader { geo in
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 18) {
+                    LazyVStack(alignment: .leading, spacing: 12) {
                         if viewModel.entries.isEmpty && viewModel.draftText.isEmpty {
                             EmptyCaptionsView(
                                 title: viewModel.isListening ? s.emptyListeningTitle : s.emptyTitle,
-                                lines: [s.emptyLine1, s.emptyLine2],
+                                lines: viewModel.isRecordOnly ? [s.recordOnlyHint, s.emptyLine2] : [s.emptyLine1, s.emptyLine2],
                                 showIllustration: showIllustration
                             )
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: max(0, geo.size.height - 24))
                         }
                         ForEach(viewModel.entries) { entry in
+                            let isSelected = selectedIds.contains(entry.id)
                             CaptionRow(
                                 entry: entry,
                                 isNewest: entry.id == viewModel.entries.last?.id,
-                                showDirectionBadge: viewModel.activeMode == .autoBidirectional,
+                                showDirectionBadge: viewModel.effectiveBidirectional ||
+                                    settings.sourceLanguage == .auto ||
+                                    entry.isRecordOnly,
                                 size: settings.captionSize,
                                 script: settings.chineseScript,
+                                llmReady: viewModel.isLlmReady,
                                 translationAvailable: viewModel.isTranslationAvailable,
-                                s: s
+                                isSelectionMode: isSelectionMode,
+                                isSelected: isSelected,
+                                s: s,
+                                onToggleSelect: {
+                                    if isSelected { selectedIds.remove(entry.id) }
+                                    else { selectedIds.insert(entry.id) }
+                                },
+                                onCopy: { viewModel.copySingleEntry(entry) },
+                                onRetry: { viewModel.retryTranslation(entryId: entry.id) }
                             )
                             .id(entry.id)
                         }
@@ -376,13 +490,12 @@ struct BilingualSubtitleView: View {
                             .id("bottom")
                             .onAppear { followLatest = true }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
                     .frame(minHeight: geo.size.height, alignment: .bottom)
                 }
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 10).onChanged { value in
-                        // 往下拖＝往回看舊字幕：暫停自動捲到最新
                         if value.translation.height > 12 { followLatest = false }
                     }
                 )
@@ -413,7 +526,7 @@ struct BilingualSubtitleView: View {
     }
 
     private func scrollToLatest(_ proxy: ScrollViewProxy, animated: Bool) {
-        guard followLatest else { return }
+        guard followLatest, !isSelectionMode else { return }
         if animated {
             withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
         } else {
@@ -422,121 +535,154 @@ struct BilingualSubtitleView: View {
     }
 }
 
-// MARK: - 翻譯方向
+// MARK: - 頂部多語雙選列（來源語言 →/↔ 目標譯文 + 純記錄開關）
 
-private struct DirectionCard: View {
+private func targetAccentColor(_ target: TargetLanguage) -> Color {
+    switch target {
+    case .zhTw, .zhCn: return Theme.accent
+    case .en: return Color(hex: 0x86EFAC)
+    case .ja: return Color(hex: 0xF9A8D4)
+    case .ko: return Color(hex: 0xFCD34D)
+    case .none: return Theme.okText
+    }
+}
+
+private struct LanguageSelectorCard: View {
     @ObservedObject var viewModel: SubtitleViewModel
     let s: Strings
 
-    private var direction: TranslationDirectionPreference {
-        viewModel.activeMode?.direction ?? viewModel.settings.direction
-    }
-
-    private func names(_ direction: TranslationDirectionPreference) -> (from: String, to: String) {
-        switch direction {
-        case .zhToEn: return (s.chinese, s.english)
-        case .enToZh: return (s.english, s.chinese)
-        case .auto: return (s.autoSource, s.autoTarget)
-        }
-    }
-
-    private func optionTitle(_ direction: TranslationDirectionPreference) -> String {
-        switch direction {
-        case .zhToEn: return s.directionZhToEn
-        case .enToZh: return s.directionEnToZh
-        case .auto: return s.directionAuto
-        }
-    }
-
     var body: some View {
-        let current = names(direction)
-        HStack(spacing: 0) {
-            directionMenu {
-                column(caption: s.captionFrom, value: current.from, highlighted: false)
+        let source = viewModel.settings.sourceLanguage
+        let target = viewModel.settings.targetLanguage
+        let bidiActive = viewModel.effectiveBidirectional
+
+        HStack(spacing: 6) {
+            // 來源語言選單
+            Menu {
+                ForEach(SourceLanguageOption.allCases) { option in
+                    let available = viewModel.isSourceAvailable(option)
+                    Button {
+                        viewModel.selectSourceLanguage(option)
+                    } label: {
+                        if option == source {
+                            Label(option.shortLabel(s), systemImage: "checkmark")
+                        } else {
+                            Text(option.shortLabel(s))
+                            if !available {
+                                Text(option.backend == .moonshineEn ? s.needsMoonshine : s.needsSenseVoice)
+                            }
+                        }
+                    }
+                    .disabled(!available)
+                }
+            } label: {
+                column(caption: s.captionFrom, value: source.shortLabel(s), color: Theme.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
             }
             .accessibilityIdentifier("directionFrom")
-            centerControl
-            directionMenu {
-                column(caption: s.captionTo, value: current.to, highlighted: true)
+
+            // 單向（→） / 雙向面對面互譯（↔）開關
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                viewModel.toggleBidirectional()
+            } label: {
+                VStack(spacing: 2) {
+                    Image(systemName: bidiActive ? "arrow.left.arrow.right" : "arrow.right")
+                        .font(.system(size: 14, weight: .bold))
+                    if bidiActive {
+                        Text(s.bidirectionalBadge)
+                            .font(.system(size: 10, weight: .bold))
+                            .lineLimit(1)
+                    }
+                }
+                .foregroundColor(viewModel.isRecordOnly ? Theme.textTertiary : (bidiActive ? Theme.accent : Theme.textSecondary))
+                .frame(width: 48, height: 42)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(bidiActive ? Theme.accent.opacity(0.18) : Theme.control)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(bidiActive ? Theme.accent : Theme.controlBorder, lineWidth: 1)
+                )
+            }
+            .disabled(!viewModel.hasSenseVoiceModel && !viewModel.isRecordOnly)
+            .accessibilityLabel(s.bidirectionalToggle)
+            .accessibilityIdentifier("swapButton")
+
+            // 目標譯文選單（含不翻譯純記錄）
+            Menu {
+                ForEach(TargetLanguage.allCases) { option in
+                    Button {
+                        viewModel.selectTargetLanguage(option)
+                    } label: {
+                        if option == target {
+                            Label(option.shortLabel(s), systemImage: "checkmark")
+                        } else {
+                            Text(option.shortLabel(s))
+                        }
+                    }
+                }
+            } label: {
+                column(caption: s.captionTo, value: target.shortCode(s), color: targetAccentColor(target))
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
             }
             .accessibilityIdentifier("directionTo")
+
+            // 一鍵純記錄開關
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                viewModel.toggleRecordOnly()
+            } label: {
+                Text(s.recordOnlyShort)
+                    .font(.caption.weight(.bold))
+                    .foregroundColor(viewModel.isRecordOnly ? Theme.okText : Theme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .padding(.horizontal, 9)
+                    .frame(height: 42)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(viewModel.isRecordOnly ? Theme.okBackground : Theme.control)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(viewModel.isRecordOnly ? Theme.okDot : Theme.controlBorder, lineWidth: 1)
+                    )
+            }
+            .accessibilityIdentifier("recordOnlyButton")
         }
-        .frame(minHeight: 60)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(minHeight: 58)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.cardBorder, lineWidth: 1))
     }
 
-    private func directionMenu<Content: View>(@ViewBuilder label: () -> Content) -> some View {
-        Menu {
-            ForEach([TranslationDirectionPreference.zhToEn, .enToZh, .auto]) { option in
-                Button {
-                    viewModel.settings.direction = option
-                } label: {
-                    if option == direction {
-                        Label(optionTitle(option), systemImage: "checkmark")
-                    } else {
-                        Text(optionTitle(option))
-                        if !viewModel.isDirectionAvailable(option) {
-                            Text(s.needsSenseVoice)
-                        }
-                    }
-                }
-                .disabled(!viewModel.isDirectionAvailable(option))
-            }
-        } label: {
-            label()
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel(s.directionMenu)
-        .accessibilityValue(optionTitle(direction))
-    }
-
-    private func column(caption: String, value: String, highlighted: Bool) -> some View {
+    private func column(caption: String, value: String, color: Color) -> some View {
         VStack(spacing: 1) {
             Text(caption)
-                .font(.caption)
+                .font(.caption2)
                 .foregroundColor(Theme.textTertiary)
-            Text(value)
-                .font(.headline.weight(.bold))
-                .foregroundColor(highlighted ? Theme.accent : Theme.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-        }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 6)
-    }
-
-    @ViewBuilder
-    private var centerControl: some View {
-        if direction == .auto {
-            Image(systemName: "arrow.left.arrow.right")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(Theme.textSecondary)
-                .frame(width: 56, height: 44)
-                .accessibilityHidden(true)
-        } else {
-            let opposite: TranslationDirectionPreference = direction == .zhToEn ? .enToZh : .zhToEn
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                viewModel.swapDirection()
-            } label: {
-                Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(Theme.accent)
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(Theme.control))
-                    .overlay(Circle().stroke(Theme.controlBorder, lineWidth: 1))
+            HStack(spacing: 2) {
+                Text(value)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundColor(color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(Theme.textTertiary)
             }
-            .frame(width: 56)
-            .disabled(!viewModel.isDirectionAvailable(opposite))
-            .accessibilityLabel(s.swapLanguages)
-            .accessibilityIdentifier("swapButton")
         }
+        .padding(.vertical, 4)
+        .padding(.horizontal, 4)
     }
 }
 
-// MARK: - 字幕列
+// MARK: - 字幕列（支援全選取複製、單句複製、重新翻譯小按鈕、純記錄精簡卡片與多選模式）
 
 private struct CaptionRow: View {
     let entry: SubtitleEntry
@@ -544,25 +690,83 @@ private struct CaptionRow: View {
     let showDirectionBadge: Bool
     let size: CaptionSize
     let script: ChineseScript
+    let llmReady: Bool
     let translationAvailable: Bool
+    let isSelectionMode: Bool
+    let isSelected: Bool
     let s: Strings
+    let onToggleSelect: () -> Void
+    let onCopy: () -> Void
+    let onRetry: () -> Void
+
+    private var accentColor: Color {
+        targetAccentColor(entry.targetLanguage)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if showDirectionBadge {
-                Text(entry.direction.badge(s))
-                    .font(.caption2.weight(.bold))
-                    .foregroundColor(Theme.accent)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Theme.accent.opacity(0.14)))
+        HStack(alignment: .top, spacing: 10) {
+            if isSelectionMode {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 20))
+                    .foregroundColor(isSelected ? Theme.accent : Theme.textSecondary)
+                    .padding(.top, 2)
             }
-            Text(entry.source)
-                .font(.system(size: size.sourcePointSize))
-                .foregroundColor(Theme.captionSource)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-            translation
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    if showDirectionBadge {
+                        Text(entry.directionBadge(s))
+                            .font(.caption2.weight(.bold))
+                            .foregroundColor(accentColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(accentColor.opacity(0.14)))
+                    }
+                    Spacer(minLength: 4)
+                    if !isSelectionMode {
+                        if entry.isRecordOnly && llmReady && !entry.isTranslating {
+                            Button(action: onRetry) {
+                                Image(systemName: "globe")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(Theme.textSecondary)
+                                    .frame(width: 24, height: 24)
+                            }
+                            .accessibilityLabel(s.translateSentence)
+                        }
+                        Button(action: onCopy) {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 12))
+                                .foregroundColor(Theme.textSecondary)
+                                .frame(width: 24, height: 24)
+                        }
+                        .accessibilityLabel(s.copySentence)
+                    }
+                }
+
+                if isSelectionMode {
+                    sourceText
+                } else {
+                    sourceText.textSelection(.enabled)
+                }
+
+                if !entry.isRecordOnly || !entry.translation.isEmpty || entry.isTranslating {
+                    translation
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isSelectionMode && isSelected ? Theme.accent.opacity(0.12) : Theme.card)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(isSelectionMode && isSelected ? Theme.accent : Theme.cardBorder.opacity(0.6), lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if isSelectionMode { onToggleSelect() }
         }
         .chineseTypesetting(script.locale)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -570,33 +774,228 @@ private struct CaptionRow: View {
         .accessibilityIdentifier("captionRow")
     }
 
+    private var sourceText: some View {
+        Text(entry.source)
+            .font(.system(size: size.sourcePointSize))
+            .foregroundColor(entry.isRecordOnly ? Theme.captionNewest : Theme.captionSource)
+            .lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     @ViewBuilder
     private var translation: some View {
         let font = Font.system(size: size.translationPointSize, weight: .medium)
         if !entry.translation.isEmpty {
             if entry.isTranslating {
-                StreamingText(text: entry.translation, font: font, color: isNewest ? Theme.captionNewest : Theme.captionOlder)
+                StreamingText(text: entry.translation, font: font, color: isNewest ? accentColor : accentColor.opacity(0.82))
             } else {
-                Text(entry.translation)
-                    .font(font)
-                    .foregroundColor(isNewest ? Theme.captionNewest : Theme.captionOlder)
-                    .lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                HStack(alignment: .bottom, spacing: 6) {
+                    let textView = Text(entry.translation)
+                        .font(font)
+                        .foregroundColor(isNewest ? accentColor : accentColor.opacity(0.82))
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if isSelectionMode {
+                        textView
+                    } else {
+                        textView.textSelection(.enabled)
+                    }
+                    if !isSelectionMode && llmReady {
+                        Button(action: onRetry) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 13))
+                                .foregroundColor(Theme.textSecondary)
+                                .frame(width: 24, height: 24)
+                        }
+                        .accessibilityLabel(s.retranslate)
+                    }
+                }
             }
         } else if entry.isTranslating {
             Text(s.translating)
-                .font(.system(size: size.sourcePointSize))
+                .font(.system(size: max(12, size.sourcePointSize - 1)))
                 .foregroundColor(Theme.textSecondary)
         } else if let failure = entry.failure {
-            Text(s.translationFailed(failure.message(s)))
-                .font(.footnote)
-                .foregroundColor(Theme.warning)
+            HStack(spacing: 8) {
+                Text(s.translationFailed(failure.message(s)))
+                    .font(.footnote)
+                    .foregroundColor(Theme.warning)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !isSelectionMode && llmReady {
+                    retryPillButton
+                }
+            }
+        } else if llmReady {
+            HStack(spacing: 8) {
+                Text(s.noTranslationOutput)
+                    .font(.footnote)
+                    .foregroundColor(Theme.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !isSelectionMode {
+                    retryPillButton
+                }
+            }
         } else if !translationAvailable {
             Text(s.noTranslationModel)
                 .font(.footnote)
                 .foregroundColor(Theme.textSecondary)
         }
+    }
+
+    private var retryPillButton: some View {
+        Button(action: onRetry) {
+            Label(s.retranslate, systemImage: "arrow.clockwise")
+                .font(.caption.weight(.bold))
+                .foregroundColor(accentColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(accentColor.opacity(0.16)))
+        }
+    }
+}
+
+/// 選擇複製與匯出設定面板
+private struct ExportOptionsSheet: View {
+    @ObservedObject var viewModel: SubtitleViewModel
+    let isSelectionMode: Bool
+    let selectedIds: Set<Int64>
+    let s: Strings
+    let onEnterSelectionMode: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var useSelectedOnly: Bool
+    @State private var contentOption: ExportContentOption
+    @State private var includeTimestamps = true
+
+    init(
+        viewModel: SubtitleViewModel,
+        isSelectionMode: Bool,
+        selectedIds: Set<Int64>,
+        s: Strings,
+        onEnterSelectionMode: @escaping () -> Void
+    ) {
+        self.viewModel = viewModel
+        self.isSelectionMode = isSelectionMode
+        self.selectedIds = selectedIds
+        self.s = s
+        self.onEnterSelectionMode = onEnterSelectionMode
+        _useSelectedOnly = State(initialValue: isSelectionMode && !selectedIds.isEmpty)
+        _contentOption = State(initialValue: viewModel.isRecordOnly ? .sourceOnly : .bilingual)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section(s.exportScopeHeader) {
+                    Button {
+                        useSelectedOnly = false
+                    } label: {
+                        HStack {
+                            Text(s.exportAllCount(viewModel.entries.count))
+                                .foregroundColor(Theme.textPrimary)
+                            Spacer()
+                            if !useSelectedOnly {
+                                Image(systemName: "checkmark").foregroundColor(Theme.accent)
+                            }
+                        }
+                    }
+                    .listRowBackground(Theme.card)
+
+                    if isSelectionMode && !selectedIds.isEmpty {
+                        Button {
+                            useSelectedOnly = true
+                        } label: {
+                            HStack {
+                                Text(s.exportSelectedCount(selectedIds.count))
+                                    .foregroundColor(Theme.textPrimary)
+                                Spacer()
+                                if useSelectedOnly {
+                                    Image(systemName: "checkmark").foregroundColor(Theme.accent)
+                                }
+                            }
+                        }
+                        .listRowBackground(Theme.card)
+                    } else {
+                        Button(s.selectCaptions) {
+                            onEnterSelectionMode()
+                        }
+                        .foregroundColor(Theme.accent)
+                        .listRowBackground(Theme.card)
+                    }
+                }
+
+                Section(s.exportContentHeader) {
+                    ForEach(ExportContentOption.allCases) { opt in
+                        Button {
+                            contentOption = opt
+                        } label: {
+                            HStack {
+                                Text(opt.label(s))
+                                    .foregroundColor(Theme.textPrimary)
+                                Spacer()
+                                if contentOption == opt {
+                                    Image(systemName: "checkmark").foregroundColor(Theme.accent)
+                                }
+                            }
+                        }
+                        .listRowBackground(Theme.card)
+                    }
+                    Toggle(s.exportIncludeTimestamps, isOn: $includeTimestamps)
+                        .listRowBackground(Theme.card)
+                }
+
+                Section {
+                    Button {
+                        let ids: Set<Int64>? = useSelectedOnly ? selectedIds : nil
+                        viewModel.copyTranscriptToClipboard(
+                            selectedIds: ids,
+                            contentOption: contentOption,
+                            includeTimestamps: includeTimestamps
+                        )
+                        dismiss()
+                    } label: {
+                        Label(s.copyAction, systemImage: "doc.on.doc")
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    .listRowBackground(Theme.card)
+
+                    Button {
+                        let ids: Set<Int64>? = useSelectedOnly ? selectedIds : nil
+                        let text = viewModel.transcriptText(
+                            selectedIds: ids,
+                            contentOption: contentOption,
+                            includeTimestamps: includeTimestamps
+                        )
+                        dismiss()
+                        if !text.isEmpty {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                ShareSheet.present(text: text)
+                            }
+                        }
+                    } label: {
+                        Label(s.exportShareAction, systemImage: "square.and.arrow.up")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    .listRowBackground(Theme.card)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle(s.exportDialogTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(s.cancel) { dismiss() }
+                }
+            }
+            .toolbarBackground(Theme.background, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+        }
+        .tint(Theme.accent)
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -612,7 +1011,7 @@ private struct StreamingText: View {
             let caretOn = reduceMotion || Int(context.date.timeIntervalSinceReferenceDate * 2) % 2 == 0
             (Text(text).foregroundColor(color) + Text(verbatim: " ▍").foregroundColor(caretOn ? Theme.accent : .clear))
                 .font(font)
-                .lineSpacing(4)
+                .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -625,19 +1024,23 @@ private struct DraftRow: View {
     let script: ChineseScript
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(badge)
-                .font(.caption.weight(.bold))
+                .font(.caption2.weight(.bold))
                 .foregroundColor(Theme.onAccent)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.accent))
             Text(text)
-                .font(.system(size: size.sourcePointSize + 1))
+                .font(.system(size: size.sourcePointSize))
                 .foregroundColor(Theme.draft)
-                .lineSpacing(3)
+                .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.card.opacity(0.6)))
         .chineseTypesetting(script.locale)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("draftRow")
@@ -705,19 +1108,22 @@ private struct StatusRow: View {
     @ObservedObject var viewModel: SubtitleViewModel
     let s: Strings
 
-    private var direction: TranslationDirectionPreference {
-        viewModel.activeMode?.direction ?? viewModel.settings.direction
-    }
-
     private var status: (text: String, dot: Color) {
         if viewModel.isListening {
             if viewModel.isAudioInterrupted { return (s.statusInterrupted, Theme.warning) }
             if viewModel.isMicSilent { return (s.statusNoInput, Theme.warning) }
-            switch direction {
-            case .zhToEn: return (s.statusListening(s.chinese, s.english), Theme.accent)
-            case .enToZh: return (s.statusListening(s.english, s.chinese), Theme.accent)
-            case .auto: return (s.statusListeningAuto, Theme.accent)
+            let srcName = viewModel.settings.sourceLanguage.shortLabel(s)
+            if viewModel.isRecordOnly {
+                return (s.statusListeningRecordOnly(srcName), Theme.okDot)
             }
+            let tgtName = viewModel.settings.targetLanguage.shortCode(s)
+            if viewModel.effectiveBidirectional {
+                return (s.statusListeningBidirectional(srcName, tgtName), Theme.accent)
+            }
+            if viewModel.settings.sourceLanguage == .auto {
+                return (s.statusListeningAuto, Theme.accent)
+            }
+            return (s.statusListening(srcName, tgtName), Theme.accent)
         }
         switch viewModel.asrStatus {
         case .ready: return (viewModel.hasTranscript ? s.statusPaused : s.statusReady, Theme.idleDot)
@@ -739,7 +1145,28 @@ private struct StatusRow: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .accessibilityIdentifier("statusText")
-            Spacer(minLength: 8)
+            if !viewModel.isRecordOnly && viewModel.pendingTranslationCount > 1 {
+                Text(s.statusPendingTranslations(viewModel.pendingTranslationCount))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(Theme.warning)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Theme.warning.opacity(0.14)))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            Spacer(minLength: 6)
+            Button {
+                viewModel.settings.micSensitivity = viewModel.settings.micSensitivity.next
+            } label: {
+                Text(viewModel.settings.micSensitivity.label(s))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(Theme.accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(Theme.control))
+            }
+            .buttonStyle(.plain)
             LevelBars(level: viewModel.level, isActive: viewModel.isListening && !viewModel.isAudioInterrupted)
         }
     }
@@ -792,24 +1219,29 @@ private struct OfflineBadge: View {
 private struct MicButton: View {
     let isListening: Bool
     let isEnabled: Bool
+    let isRecordOnly: Bool
     let label: String
     let diameter: CGFloat
     let action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var activeColor: Color {
+        isRecordOnly ? Theme.okDot : Theme.accent
+    }
+
     var body: some View {
         Button(action: action) {
             ZStack {
                 if isListening && !reduceMotion {
-                    PulseRing()
+                    PulseRing(color: activeColor)
                 }
                 Circle()
-                    .fill(isListening ? Theme.accent : Theme.card)
+                    .fill(isListening ? activeColor : Theme.card)
                 Circle()
-                    .stroke(Theme.accent, lineWidth: 2)
+                    .stroke(activeColor, lineWidth: 2)
                 Image(systemName: isListening ? "pause.fill" : "mic.fill")
                     .font(.system(size: diameter * 0.36, weight: .semibold))
-                    .foregroundColor(isListening ? Theme.onAccent : Theme.accent)
+                    .foregroundColor(isListening ? Theme.onAccent : activeColor)
             }
             .frame(width: diameter, height: diameter)
             .contentShape(Circle())
@@ -822,13 +1254,13 @@ private struct MicButton: View {
     }
 }
 
-/// 收音中麥克風外圈的擴散光環（最多放大 1.3 倍：直式不壓到上方狀態列文字，橫式不超出 96pt 側欄）
 private struct PulseRing: View {
+    let color: Color
     @State private var expanded = false
 
     var body: some View {
         Circle()
-            .stroke(Theme.accent, lineWidth: 2)
+            .stroke(color, lineWidth: 2)
             .scaleEffect(expanded ? 1.3 : 1)
             .opacity(expanded ? 0 : 0.6)
             .onAppear {
@@ -958,7 +1390,6 @@ struct BannerView: View {
 }
 
 private extension View {
-    /// 56×56 圓角方形按鈕底；內容左右各留 4pt，較長的英文標籤（如 Transcript）會自動縮小而不貼邊
     func squareControl() -> some View {
         padding(.horizontal, 4)
             .frame(width: 56, height: 56)

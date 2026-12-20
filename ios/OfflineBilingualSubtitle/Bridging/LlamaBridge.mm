@@ -77,6 +77,7 @@ std::string token_to_piece_bytes(const llama_vocab *vocab, llama_token token) {
     const llama_vocab *_vocab;
     int32_t _nCtx;
     int32_t _nBatch;
+    std::vector<llama_token> _cachedPromptTokens;
     std::atomic<bool> _cancelRequested;
     std::mutex _inferMutex;
 }
@@ -189,9 +190,6 @@ std::string token_to_piece_bytes(const llama_vocab *vocab, llama_token token) {
     }
     std::string promptStr(promptCstr);
 
-    // 每次翻譯前清空 KV Cache，保持單句 + 前 1~2 句上下文零汙染
-    llama_memory_clear(llama_get_memory(_ctx), true);
-
     const int32_t required = -llama_tokenize(
         _vocab,
         promptStr.c_str(),
@@ -222,16 +220,46 @@ std::string token_to_piece_bytes(const llama_vocab *vocab, llama_token token) {
         return LlamaStreamStatusContextOverflow;
     }
 
-    // 分批 Prefill
-    for (int32_t offset = 0; offset < nPrompt; offset += _nBatch) {
+    // KV Cache 系統提示詞前綴複用：省下每句重算系統提示詞的 prefill 延遲
+    int32_t commonPrefix = 0;
+    const int32_t maxCommon = std::min<int32_t>(
+        static_cast<int32_t>(_cachedPromptTokens.size()),
+        nPrompt - 1
+    );
+    while (commonPrefix < maxCommon &&
+           _cachedPromptTokens[static_cast<size_t>(commonPrefix)] ==
+               promptTokens[static_cast<size_t>(commonPrefix)]) {
+        ++commonPrefix;
+    }
+
+    llama_memory_t mem = llama_get_memory(_ctx);
+    if (commonPrefix == 0) {
+        llama_memory_clear(mem, false);
+    } else if (!llama_memory_seq_rm(mem, 0, commonPrefix, -1)) {
+        llama_memory_clear(mem, false);
+        commonPrefix = 0;
+    }
+    _cachedPromptTokens.resize(static_cast<size_t>(commonPrefix));
+
+    // 僅 Prefill 差異段落 [commonPrefix, nPrompt)
+    for (int32_t offset = commonPrefix; offset < nPrompt; offset += _nBatch) {
         if (_cancelRequested.load(std::memory_order_relaxed)) {
+            _cachedPromptTokens.clear();
+            llama_memory_clear(mem, false);
             return LlamaStreamStatusCancelled;
         }
         const int32_t chunkLen = std::min<int32_t>(_nBatch, nPrompt - offset);
         llama_batch batch = llama_batch_get_one(promptTokens.data() + offset, chunkLen);
         if (llama_decode(_ctx, batch) != 0) {
+            _cachedPromptTokens.clear();
+            llama_memory_clear(mem, false);
             return LlamaStreamStatusDecodeError;
         }
+        _cachedPromptTokens.insert(
+            _cachedPromptTokens.end(),
+            promptTokens.begin() + offset,
+            promptTokens.begin() + offset + chunkLen
+        );
     }
 
     llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
@@ -243,6 +271,7 @@ std::string token_to_piece_bytes(const llama_vocab *vocab, llama_token token) {
 
     if (temperature <= 0.0f) {
         if (repeatPenalty > 1.0f) {
+            llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_k(20));
             llama_sampler_chain_add(
                 sampler.get(),
                 llama_sampler_init_penalties(llama_vocab_n_tokens(_vocab), 64, repeatPenalty, 0.0f, 0.0f)
@@ -299,6 +328,7 @@ std::string token_to_piece_bytes(const llama_vocab *vocab, llama_token token) {
 
         llama_batch nextBatch = llama_batch_get_one(&nextToken, 1);
         if (llama_decode(_ctx, nextBatch) != 0) {
+            _cachedPromptTokens.clear();
             return LlamaStreamStatusDecodeError;
         }
     }
@@ -328,6 +358,7 @@ std::string token_to_piece_bytes(const llama_vocab *vocab, llama_token token) {
 }
 
 - (void)releaseModelLocked {
+    _cachedPromptTokens.clear();
     if (_ctx != nullptr) {
         llama_free(_ctx);
         _ctx = nullptr;

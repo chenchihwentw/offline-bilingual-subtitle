@@ -21,6 +21,8 @@
 @implementation SherpaBridge {
     const SherpaOnnxVoiceActivityDetector *_vad;
     const SherpaOnnxOfflineRecognizer *_recognizer;
+    float _vadThreshold;
+    float _vadMinSpeechDuration;
 }
 
 - (instancetype)init {
@@ -28,6 +30,8 @@
     if (self) {
         _vad = nullptr;
         _recognizer = nullptr;
+        _vadThreshold = -1.0f;
+        _vadMinSpeechDuration = -1.0f;
     }
     return self;
 }
@@ -47,8 +51,12 @@
                 maxSpeechDuration:(float)maxSpeechDuration
                             error:(NSError * _Nullable * _Nullable)error {
     if (_vad != nullptr) {
-        SherpaOnnxVoiceActivityDetectorReset(_vad);
-        return YES;
+        if (_vadThreshold == threshold && _vadMinSpeechDuration == minSpeechDuration) {
+            SherpaOnnxVoiceActivityDetectorReset(_vad);
+            return YES;
+        }
+        SherpaOnnxDestroyVoiceActivityDetector(_vad);
+        _vad = nullptr;
     }
 
     std::string modelPathStr([sileroVadPath fileSystemRepresentation]);
@@ -76,6 +84,8 @@
         }
         return NO;
     }
+    _vadThreshold = threshold;
+    _vadMinSpeechDuration = minSpeechDuration;
     return YES;
 }
 
@@ -244,6 +254,8 @@
         SherpaOnnxDestroyVoiceActivityDetector(_vad);
         _vad = nullptr;
     }
+    _vadThreshold = -1.0f;
+    _vadMinSpeechDuration = -1.0f;
 }
 
 @end

@@ -13,6 +13,27 @@ struct Strings {
     let captionTo: String
     let chinese: String
     let english: String
+    let japanese: String
+    let korean: String
+    let cantonese: String
+    let sourceAuto: String
+    let sourceEnPro: String
+    let sourceEnFast: String
+    let targetZhTw: String
+    let targetZhCn: String
+    let targetRecordOnlyFull: String
+    let targetRecordOnlyShort: String
+    let codeEn: String
+    let codeZh: String
+    let codeZhTw: String
+    let codeZhCn: String
+    let codeJa: String
+    let codeKo: String
+    let codeYue: String
+    let bidirectionalBadge: String
+    let bidirectionalToggle: String
+    let recordOnlyShort: String
+    let recordOnlyHint: String
     let autoSource: String
     let autoTarget: String
     let directionMenu: String
@@ -21,12 +42,16 @@ struct Strings {
     let directionAuto: String
     let swapLanguages: String
     let needsSenseVoice: String
+    let needsMoonshine: String
     let badgeZhToEn: String
     let badgeEnToZh: String
 
     // MARK: 狀態列
     let statusListening: (_ from: String, _ to: String) -> String
+    let statusListeningBidirectional: (_ from: String, _ to: String) -> String
+    let statusListeningRecordOnly: (_ from: String) -> String
     let statusListeningAuto: String
+    let statusPendingTranslations: (_ count: Int) -> String
     let statusReady: String
     let statusPaused: String
     let statusInterrupted: String
@@ -44,15 +69,36 @@ struct Strings {
     let transcript: String
     let copyAll: String
     let share: String
+    let selectCaptions: String
+    let exportOptions: String
+    let exportDialogTitle: String
+    let exportScopeHeader: String
+    let exportAllCount: (_ count: Int) -> String
+    let exportSelectedCount: (_ count: Int) -> String
+    let exportContentHeader: String
+    let exportBilingual: String
+    let exportSourceOnly: String
+    let exportTranslationOnly: String
+    let exportIncludeTimestamps: String
+    let selectedProgress: (_ selected: Int, _ total: Int) -> String
+    let selectAll: String
+    let deselectAll: String
+    let copyAction: String
+    let exportShareAction: String
     let clearCaptions: String
     let clearConfirmTitle: String
     let clearConfirmMessage: String
     let cancel: String
     let copiedTranscript: String
+    let copiedSentence: String
     let jumpToLatest: String
 
     // MARK: 字幕
     let translating: String
+    let retranslate: String
+    let translateSentence: String
+    let noTranslationOutput: String
+    let copySentence: String
     let noTranslationModel: String
     let translationFailed: (_ reason: String) -> String
     let emptyTitle: String
@@ -84,6 +130,8 @@ struct Strings {
     let micDenied: (_ appName: String) -> String
     let micNeeded: (_ appName: String) -> String
     let speechNotReady: String
+    let recordOnlyNeedsTarget: String
+    let noLlmForRetry: String
     let cannotStartListening: (_ reason: String) -> String
     let cannotResumeListening: (_ reason: String) -> String
     let notEnoughMemory: (_ model: String, _ need: String, _ budget: String) -> String
@@ -126,6 +174,11 @@ struct Strings {
     let accuracyHint: String
     let accuracyHintMissing: String
     let speedHint: String
+    let micSensitivityTitle: String
+    let sensitivityNormal: String
+    let sensitivityHigh: String
+    let sensitivityUltra: String
+    let sensitivityHint: String
     let sectionModels: String
     let memoryInfo: (_ budget: String) -> String
     let deviceFullMode: (_ ramGB: Int) -> String
@@ -172,6 +225,27 @@ extension Strings {
         captionTo: "翻成",
         chinese: "中文",
         english: "英文",
+        japanese: "日文",
+        korean: "韓文",
+        cantonese: "粵語",
+        sourceAuto: "多語自動",
+        sourceEnPro: "英文 專業",
+        sourceEnFast: "英文 極速",
+        targetZhTw: "繁體中文",
+        targetZhCn: "簡體中文",
+        targetRecordOnlyFull: "不翻譯（純記錄）",
+        targetRecordOnlyShort: "純記錄",
+        codeEn: "EN",
+        codeZh: "中",
+        codeZhTw: "繁中",
+        codeZhCn: "簡中",
+        codeJa: "日",
+        codeKo: "韓",
+        codeYue: "粵",
+        bidirectionalBadge: "雙向",
+        bidirectionalToggle: "雙向面對面互譯",
+        recordOnlyShort: "純記錄",
+        recordOnlyHint: "純記錄模式（不啟動翻譯）",
         autoSource: "中英自動",
         autoTarget: "互相翻譯",
         directionMenu: "選擇翻譯方向",
@@ -180,10 +254,14 @@ extension Strings {
         directionAuto: "自動辨識中英，互相翻譯",
         swapLanguages: "交換語言方向",
         needsSenseVoice: "需要 SenseVoice 語音模型",
+        needsMoonshine: "需要 Moonshine 英文模型",
         badgeZhToEn: "中 → 英",
         badgeEnToZh: "英 → 中",
         statusListening: { "正在聽 · \($0) → \($1)" },
-        statusListeningAuto: "正在聽 · 中英自動",
+        statusListeningBidirectional: { "正在雙向聽 · \($0) ↔ \($1)" },
+        statusListeningRecordOnly: { "正在純記錄 · \($0)" },
+        statusListeningAuto: "正在聽 · 多語自動",
+        statusPendingTranslations: { "待譯 \($0) 句" },
         statusReady: "準備好了 · 點麥克風開始",
         statusPaused: "已暫停 · 點麥克風繼續",
         statusInterrupted: "收音因來電暫停，結束後自動繼續",
@@ -199,13 +277,34 @@ extension Strings {
         transcript: "逐字稿",
         copyAll: "複製全部",
         share: "分享",
+        selectCaptions: "勾選句子…",
+        exportOptions: "選擇複製與匯出…",
+        exportDialogTitle: "選擇複製與匯出",
+        exportScopeHeader: "匯出範圍",
+        exportAllCount: { "全部（\($0) 句）" },
+        exportSelectedCount: { "僅已勾選（\($0) 句）" },
+        exportContentHeader: "匯出內容",
+        exportBilingual: "雙語完整",
+        exportSourceOnly: "僅原文（純記錄）",
+        exportTranslationOnly: "僅譯文",
+        exportIncludeTimestamps: "包含時間戳記（[HH:mm:ss]）",
+        selectedProgress: { "已選 \($0) / \($1) 句" },
+        selectAll: "全選",
+        deselectAll: "取消全選",
+        copyAction: "複製",
+        exportShareAction: "匯出／分享",
         clearCaptions: "清除字幕",
         clearConfirmTitle: "要清除所有字幕嗎？",
         clearConfirmMessage: "清除後無法復原。",
         cancel: "取消",
         copiedTranscript: "已複製雙語逐字稿",
+        copiedSentence: "已複製該句內容",
         jumpToLatest: "回到最新",
         translating: "翻譯中…",
+        retranslate: "重新翻譯",
+        translateSentence: "翻譯此句",
+        noTranslationOutput: "未能取得翻譯",
+        copySentence: "複製此句",
         noTranslationModel: "放入翻譯模型後就會顯示譯文",
         translationFailed: { "翻譯失敗：\($0)" },
         emptyTitle: "按下麥克風，開始即時字幕",
@@ -233,6 +332,8 @@ extension Strings {
         micDenied: { "麥克風權限已關閉。請到 iPhone「設定 › \($0)」開啟麥克風。" },
         micNeeded: { "需要麥克風權限才能顯示即時字幕。可以到 iPhone「設定 › \($0)」開啟。" },
         speechNotReady: "語音辨識還沒準備好，請先確認模型檔案。",
+        recordOnlyNeedsTarget: "純記錄模式不需翻譯；請先選擇目標譯文再開啟雙向互譯。",
+        noLlmForRetry: "請先匯入本地 .gguf 翻譯模型後再翻譯。",
         cannotStartListening: { "無法開始收音：\($0)" },
         cannotResumeListening: { "收音中斷後無法自動恢復：\($0)。請再按一次麥克風。" },
         notEnoughMemory: { "記憶體不足：\($0) 連同語音辨識約需 \($1)，超過這支手機給 App 的上限（約 \($2)），載入會被系統關閉。請改用較小的模型，例如 Qwen3-1.7B-Q4_K_M。" },
@@ -273,6 +374,11 @@ extension Strings {
         accuracyHint: "英文用高精度辨識（Moonshine），反應稍慢。",
         accuracyHintMissing: "還沒有 Moonshine 模型，目前先用 SenseVoice 辨識英文。",
         speedHint: "一律用 SenseVoice，反應最快、最省電。",
+        micSensitivityTitle: "收音靈敏度",
+        sensitivityNormal: "標準",
+        sensitivityHigh: "高靈敏",
+        sensitivityUltra: "超高靈敏",
+        sensitivityHint: "小聲說話或遠距收音時，選「高靈敏」或「超高靈敏」可提升人聲捕捉；環境吵雜時改「標準」。",
         sectionModels: "離線模型",
         memoryInfo: { "這支手機可給 App 使用約 \($0) 記憶體，放不下的模型會自動停用。" },
         deviceFullMode: { "Metal GPU · 完整模式（\($0)GB RAM）" },
@@ -317,6 +423,27 @@ extension Strings {
         captionTo: "翻译成",
         chinese: "中文",
         english: "英文",
+        japanese: "日文",
+        korean: "韩文",
+        cantonese: "粤语",
+        sourceAuto: "多语自动",
+        sourceEnPro: "英文 专业",
+        sourceEnFast: "英文 极速",
+        targetZhTw: "繁体中文",
+        targetZhCn: "简体中文",
+        targetRecordOnlyFull: "不翻译（纯记录）",
+        targetRecordOnlyShort: "纯记录",
+        codeEn: "EN",
+        codeZh: "中",
+        codeZhTw: "繁中",
+        codeZhCn: "简中",
+        codeJa: "日",
+        codeKo: "韩",
+        codeYue: "粤",
+        bidirectionalBadge: "双向",
+        bidirectionalToggle: "双向面对面互译",
+        recordOnlyShort: "纯记录",
+        recordOnlyHint: "纯记录模式（不启动翻译）",
         autoSource: "中英自动",
         autoTarget: "互相翻译",
         directionMenu: "选择翻译方向",
@@ -325,10 +452,14 @@ extension Strings {
         directionAuto: "自动识别中英，互相翻译",
         swapLanguages: "交换语言方向",
         needsSenseVoice: "需要 SenseVoice 语音模型",
+        needsMoonshine: "需要 Moonshine 英文模型",
         badgeZhToEn: "中 → 英",
         badgeEnToZh: "英 → 中",
         statusListening: { "正在听 · \($0) → \($1)" },
-        statusListeningAuto: "正在听 · 中英自动",
+        statusListeningBidirectional: { "正在双向听 · \($0) ↔ \($1)" },
+        statusListeningRecordOnly: { "正在纯记录 · \($0)" },
+        statusListeningAuto: "正在听 · 多语自动",
+        statusPendingTranslations: { "待译 \($0) 句" },
         statusReady: "准备好了 · 点麦克风开始",
         statusPaused: "已暂停 · 点麦克风继续",
         statusInterrupted: "收音因来电暂停，结束后自动继续",
@@ -344,13 +475,34 @@ extension Strings {
         transcript: "逐字稿",
         copyAll: "复制全部",
         share: "分享",
+        selectCaptions: "勾选句子…",
+        exportOptions: "选择复制与导出…",
+        exportDialogTitle: "选择复制与导出",
+        exportScopeHeader: "导出范围",
+        exportAllCount: { "全部（\($0) 句）" },
+        exportSelectedCount: { "仅已勾选（\($0) 句）" },
+        exportContentHeader: "导出内容",
+        exportBilingual: "双语完整",
+        exportSourceOnly: "仅原文（纯记录）",
+        exportTranslationOnly: "仅译文",
+        exportIncludeTimestamps: "包含时间戳（[HH:mm:ss]）",
+        selectedProgress: { "已选 \($0) / \($1) 句" },
+        selectAll: "全选",
+        deselectAll: "取消全选",
+        copyAction: "复制",
+        exportShareAction: "导出／分享",
         clearCaptions: "清除字幕",
         clearConfirmTitle: "要清除所有字幕吗？",
         clearConfirmMessage: "清除后无法恢复。",
         cancel: "取消",
         copiedTranscript: "已复制双语逐字稿",
+        copiedSentence: "已复制该句内容",
         jumpToLatest: "回到最新",
         translating: "翻译中…",
+        retranslate: "重新翻译",
+        translateSentence: "翻译此句",
+        noTranslationOutput: "未能取得翻译",
+        copySentence: "复制此句",
         noTranslationModel: "放入翻译模型后就会显示译文",
         translationFailed: { "翻译失败：\($0)" },
         emptyTitle: "按下麦克风，开始即时字幕",
@@ -378,6 +530,8 @@ extension Strings {
         micDenied: { "麦克风权限已关闭。请到 iPhone“设置 › \($0)”打开麦克风。" },
         micNeeded: { "需要麦克风权限才能显示即时字幕。可以到 iPhone“设置 › \($0)”打开。" },
         speechNotReady: "语音识别还没准备好，请先确认模型文件。",
+        recordOnlyNeedsTarget: "纯记录模式不需翻译；请先选择目标译文再开启双向互译。",
+        noLlmForRetry: "请先导入本地 .gguf 翻译模型后再翻译。",
         cannotStartListening: { "无法开始收音：\($0)" },
         cannotResumeListening: { "收音中断后无法自动恢复：\($0)。请再点一次麦克风。" },
         notEnoughMemory: { "内存不足：\($0) 连同语音识别约需 \($1)，超过这部手机给 App 的上限（约 \($2)），加载会被系统关闭。请改用较小的模型，例如 Qwen3-1.7B-Q4_K_M。" },
@@ -418,6 +572,11 @@ extension Strings {
         accuracyHint: "英文用高精度识别（Moonshine），反应稍慢。",
         accuracyHintMissing: "还没有 Moonshine 模型，目前先用 SenseVoice 识别英文。",
         speedHint: "一律用 SenseVoice，反应最快、最省电。",
+        micSensitivityTitle: "收音灵敏度",
+        sensitivityNormal: "标准",
+        sensitivityHigh: "高灵敏",
+        sensitivityUltra: "超高灵敏",
+        sensitivityHint: "小声说话或远距收音时，选“高灵敏”或“超高灵敏”可提升人声捕捉；环境吵杂时改“标准”。",
         sectionModels: "离线模型",
         memoryInfo: { "这部手机可给 App 使用约 \($0) 内存，放不下的模型会自动停用。" },
         deviceFullMode: { "Metal GPU · 完整模式（\($0)GB RAM）" },
@@ -462,6 +621,27 @@ extension Strings {
         captionTo: "To",
         chinese: "Chinese",
         english: "English",
+        japanese: "Japanese",
+        korean: "Korean",
+        cantonese: "Cantonese",
+        sourceAuto: "Auto",
+        sourceEnPro: "English Pro",
+        sourceEnFast: "English Fast",
+        targetZhTw: "Trad. Chinese",
+        targetZhCn: "Simp. Chinese",
+        targetRecordOnlyFull: "No translation (Record)",
+        targetRecordOnlyShort: "Record",
+        codeEn: "EN",
+        codeZh: "ZH",
+        codeZhTw: "ZH-TW",
+        codeZhCn: "ZH-CN",
+        codeJa: "JA",
+        codeKo: "KO",
+        codeYue: "YUE",
+        bidirectionalBadge: "2-Way",
+        bidirectionalToggle: "Two-way conversation",
+        recordOnlyShort: "Record",
+        recordOnlyHint: "Record-only mode (no translation)",
         autoSource: "Auto",
         autoTarget: "Both ways",
         directionMenu: "Choose translation direction",
@@ -470,10 +650,14 @@ extension Strings {
         directionAuto: "Auto-detect Chinese and English",
         swapLanguages: "Swap languages",
         needsSenseVoice: "Requires the SenseVoice speech model",
+        needsMoonshine: "Requires the Moonshine English model",
         badgeZhToEn: "ZH → EN",
         badgeEnToZh: "EN → ZH",
         statusListening: { "Listening · \($0) → \($1)" },
-        statusListeningAuto: "Listening · Auto (Chinese/English)",
+        statusListeningBidirectional: { "Listening 2-way · \($0) ↔ \($1)" },
+        statusListeningRecordOnly: { "Recording · \($0)" },
+        statusListeningAuto: "Listening · Auto",
+        statusPendingTranslations: { "\($0) queued" },
         statusReady: "Ready · tap the mic to start",
         statusPaused: "Paused · tap the mic to resume",
         statusInterrupted: "Paused for a call. Resumes automatically.",
@@ -489,13 +673,34 @@ extension Strings {
         transcript: "Transcript",
         copyAll: "Copy all",
         share: "Share",
+        selectCaptions: "Select captions…",
+        exportOptions: "Copy & Export options…",
+        exportDialogTitle: "Copy & Export",
+        exportScopeHeader: "Scope",
+        exportAllCount: { "All (\($0))" },
+        exportSelectedCount: { "Selected (\($0))" },
+        exportContentHeader: "Content",
+        exportBilingual: "Bilingual",
+        exportSourceOnly: "Original only",
+        exportTranslationOnly: "Translation only",
+        exportIncludeTimestamps: "Include timestamps ([HH:mm:ss])",
+        selectedProgress: { "\($0) / \($1) selected" },
+        selectAll: "Select all",
+        deselectAll: "Deselect all",
+        copyAction: "Copy",
+        exportShareAction: "Export / Share",
         clearCaptions: "Clear captions",
         clearConfirmTitle: "Clear all captions?",
         clearConfirmMessage: "This can't be undone.",
         cancel: "Cancel",
         copiedTranscript: "Copied the bilingual transcript",
+        copiedSentence: "Copied sentence",
         jumpToLatest: "Jump to latest",
         translating: "Translating…",
+        retranslate: "Retry",
+        translateSentence: "Translate",
+        noTranslationOutput: "No translation yet",
+        copySentence: "Copy sentence",
         noTranslationModel: "Add a translation model to see translations",
         translationFailed: { "Translation failed: \($0)" },
         emptyTitle: "Tap the mic to start live captions",
@@ -523,6 +728,8 @@ extension Strings {
         micDenied: { "Microphone access is off. Turn it on in Settings › \($0)." },
         micNeeded: { "Live captions need microphone access. You can turn it on in Settings › \($0)." },
         speechNotReady: "Speech recognition isn't ready yet. Check the model files first.",
+        recordOnlyNeedsTarget: "Select a target language first to enable two-way translation.",
+        noLlmForRetry: "Import a local .gguf translation model first.",
         cannotStartListening: { "Couldn't start listening: \($0)" },
         cannotResumeListening: { "Listening couldn't resume after the interruption: \($0). Tap the mic again." },
         notEnoughMemory: { "Not enough memory: \($0) needs about \($1) together with speech recognition, more than this phone gives the app (about \($2)). iOS would close the app. Use a smaller model, such as Qwen3-1.7B-Q4_K_M." },
@@ -563,6 +770,11 @@ extension Strings {
         accuracyHint: "High-accuracy English recognition (Moonshine). Slightly slower.",
         accuracyHintMissing: "Moonshine isn't installed, so SenseVoice recognizes English for now.",
         speedHint: "Always uses SenseVoice: fastest response, lowest battery use.",
+        micSensitivityTitle: "Mic sensitivity",
+        sensitivityNormal: "Normal",
+        sensitivityHigh: "High",
+        sensitivityUltra: "Ultra",
+        sensitivityHint: "Use High or Ultra for soft or distant voices; switch to Normal in noisy rooms.",
         sectionModels: "Offline models",
         memoryInfo: { "This phone gives the app about \($0) of memory. Models that don't fit are turned off automatically." },
         deviceFullMode: { "Metal GPU · Full mode (\($0)GB RAM)" },

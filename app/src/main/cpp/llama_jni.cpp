@@ -31,6 +31,8 @@ struct LlamaHandle {
     int32_t n_ctx = 2048;
     int32_t n_batch = 512;
     int32_t n_threads = 4;
+    /** 上一次推論已寫入 KV Cache 的 prompt token 前綴，供下句直接複用系統提示詞免重算 */
+    std::vector<llama_token> cached_prompt_tokens;
     std::atomic<bool> cancel_requested{false};
     std::mutex infer_mutex;
 };
@@ -281,9 +283,6 @@ Java_com_bilingual_subtitle_llm_LlamaTranslator_nativeGenerateStream(
     std::string prompt_str(prompt_cstr, static_cast<size_t>(prompt_byte_len));
     env->ReleaseStringUTFChars(j_prompt, prompt_cstr);
 
-    // 每次翻譯前清空 KV Cache，確保只依賴明確注入的前文雙語對照，避免上下文污染與記憶體膨脹
-    llama_memory_clear(llama_get_memory(handle->ctx), true);
-
     // Tokenize（parse_special=true 以正確解析 <|im_start|> / <|im_end|>）
     const int32_t required = -llama_tokenize(
         handle->vocab,
@@ -325,20 +324,51 @@ Java_com_bilingual_subtitle_llm_LlamaTranslator_nativeGenerateStream(
         return STATUS_CONTEXT_OVERFLOW;
     }
 
-    // 分批 Prefill Prompt（避免單次超過 n_batch）
-    for (int32_t offset = 0; offset < n_prompt; offset += handle->n_batch) {
+    // KV Cache 系統提示詞前綴複用：比對與前一次推論相同的開頭 token，只移除後方差異與舊譯文，
+    // 省下每句 ~60~100 tokens 的 CPU prefill 算力（並使用 data=false 避免整塊 KV 記憶體 memset）
+    int32_t common_prefix = 0;
+    const int32_t max_common = std::min<int32_t>(
+        static_cast<int32_t>(handle->cached_prompt_tokens.size()),
+        n_prompt - 1 // 至少留最後 1 個 token 進 llama_decode 以產生有效 logits
+    );
+    while (common_prefix < max_common &&
+           handle->cached_prompt_tokens[static_cast<size_t>(common_prefix)] ==
+               prompt_tokens[static_cast<size_t>(common_prefix)]) {
+        ++common_prefix;
+    }
+
+    llama_memory_t mem = llama_get_memory(handle->ctx);
+    if (common_prefix == 0) {
+        llama_memory_clear(mem, false);
+    } else if (!llama_memory_seq_rm(mem, 0, common_prefix, -1)) {
+        llama_memory_clear(mem, false);
+        common_prefix = 0;
+    }
+    handle->cached_prompt_tokens.resize(static_cast<size_t>(common_prefix));
+
+    // 僅 Prefill 差異段落 [common_prefix, n_prompt)
+    for (int32_t offset = common_prefix; offset < n_prompt; offset += handle->n_batch) {
         if (handle->cancel_requested.load(std::memory_order_relaxed)) {
+            handle->cached_prompt_tokens.clear();
+            llama_memory_clear(mem, false);
             return STATUS_CANCELLED;
         }
         const int32_t chunk_len = std::min<int32_t>(handle->n_batch, n_prompt - offset);
         llama_batch batch = llama_batch_get_one(prompt_tokens.data() + offset, chunk_len);
         if (llama_decode(handle->ctx, batch) != 0) {
             __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "llama_decode failed during prompt prefill");
+            handle->cached_prompt_tokens.clear();
+            llama_memory_clear(mem, false);
             return STATUS_DECODE_ERROR;
         }
+        handle->cached_prompt_tokens.insert(
+            handle->cached_prompt_tokens.end(),
+            prompt_tokens.begin() + offset,
+            prompt_tokens.begin() + offset + chunk_len
+        );
     }
 
-    // 建立 Sampler Chain（RAII 確保釋放；依 llama.h 建議先套用 top_k/top_p 再套用 penalties 以提升速度）
+    // 建立 Sampler Chain（RAII 確保釋放；先套用 top_k 縮小候選集再套用 penalties，避免掃描 Qwen3 15 萬詞表）
     llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
     sparams.no_perf = true;
     std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(
@@ -348,6 +378,7 @@ Java_com_bilingual_subtitle_llm_LlamaTranslator_nativeGenerateStream(
 
     if (temperature <= 0.0f) {
         if (repeat_penalty > 1.0f) {
+            llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_k(20));
             llama_sampler_chain_add(
                 sampler.get(),
                 llama_sampler_init_penalties(
@@ -418,6 +449,7 @@ Java_com_bilingual_subtitle_llm_LlamaTranslator_nativeGenerateStream(
         llama_batch next_batch = llama_batch_get_one(&next_token, 1);
         if (llama_decode(handle->ctx, next_batch) != 0) {
             __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "llama_decode failed at step %d", step);
+            handle->cached_prompt_tokens.clear();
             return STATUS_DECODE_ERROR;
         }
     }

@@ -2,11 +2,12 @@ import Foundation
 
 struct AsrFinalResult {
     let text: String
-    let direction: TranslationDirection
+    let spokenLanguage: SpokenLanguage
 }
 
 /// 第一階段 ASR 引擎（Sherpa-ONNX Silero VAD + 雙模型切換 Moonshine-Medium-EN / SenseVoice-Small）
-/// 執行於獨立高優先權序列佇列，每 0.2 秒刷新即時草稿、0.55 秒無聲停頓定稿輸出。
+/// 執行於獨立高優先權序列佇列，每 0.2 秒刷新即時草稿、0.55 秒無聲停頓定稿輸出，
+/// 支援中／英／日／韓／粵 5 語種辨識與自動偵測，並內建防閃爍與防蒸發保護。
 final class SherpaAsrEngine {
 
     /// 除錯開關（預設關閉）：設為 true 後，每個定稿片段（含 pad）會存成 WAV 至 Documents/asr_debug/，
@@ -15,7 +16,12 @@ final class SherpaAsrEngine {
     private static let debugDumpMaxFiles = 200
 
     private static let sampleRate: Int32 = 16000
-    private static let draftIntervalSec: TimeInterval = 0.20
+    private static let draftIntervalMoonshineSec: TimeInterval = 0.45
+    private static let draftIntervalMoonshineLongSec: TimeInterval = 0.70
+    private static let draftIntervalSenseVoiceSec: TimeInterval = 0.30
+    private static let draftIntervalSenseVoiceLongSec: TimeInterval = 0.50
+    private static let longSpeechSamples = 16000 * 5
+    private static let asrCpuThreads: Int32 = 2
     private static let minDraftSamples = Int(16000 * 0.35)
     private static let minDecodeSamples = Int(16000 * 0.15)
     /// 草稿用前導緩衝 0.35 秒（每塊音訊都寫入，永遠是最新音訊，不會過期）。
@@ -23,11 +29,17 @@ final class SherpaAsrEngine {
     private static let preRollCapacity = Int(16000 * 0.35)
     private static let padSilenceSamples = Int(16000 * 0.12)
     private static let maxDraftSamples = 16000 * 16
+    /// 若 VAD 進入說話狀態後轉回靜音超過 0.95 秒卻仍未吐出 segment，主動補定稿避免草稿蒸發
+    private static let staleSpeechFinalizeSamples = Int(16000 * 0.95)
 
     private let asrQueue = DispatchQueue(label: "com.bilingual.subtitle.asr", qos: .userInitiated)
     private let bridge = SherpaBridge()
 
-    private var currentMode: TranslationMode = .enToZhPro
+    private var currentConfig = ResolvedAsrConfig(
+        backend: .moonshineEn,
+        senseVoiceLanguage: "",
+        fixedSpokenLanguage: .en
+    )
     private var preRollBuffer: [Float] = []
     private var activeSpeechBuffer: [Float] = []
     /// 本句觸發時的前導長度（僅供 log）
@@ -35,9 +47,11 @@ final class SherpaAsrEngine {
     private var debugDumpCounter = 0
 
     private var inSpeech = false
+    private var silenceAfterSpeechSamples = 0
     private var lastDraftDecodeTime: TimeInterval = 0
     private var lastDraftSampleCount = 0
     private var lastDraftText = ""
+    private var consecutiveShortDraftCount = 0
 
     private var pendingChunksLock = NSLock()
     private var pendingChunks: [[Float]] = []
@@ -45,7 +59,11 @@ final class SherpaAsrEngine {
 
     private(set) var isInitialized = false
 
-    func initialize(bundle: AsrModelBundle, mode: TranslationMode) async throws {
+    func initialize(
+        bundle: AsrModelBundle,
+        config: ResolvedAsrConfig,
+        sensitivity: MicSensitivity = .high
+    ) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             asrQueue.async {
                 do {
@@ -59,14 +77,14 @@ final class SherpaAsrEngine {
 
                     try self.bridge.configureVad(
                         withModelPath: vadURL.path,
-                        threshold: 0.28,
+                        threshold: sensitivity.vadThreshold,
                         minSilenceDuration: 0.55,
-                        minSpeechDuration: 0.20,
+                        minSpeechDuration: sensitivity.minSpeechDuration,
                         maxSpeechDuration: 15.0
                     )
 
-                    let threads = DeviceMemoryProfile.current.cpuThreads
-                    switch mode.backend {
+                    let threads = Self.asrCpuThreads
+                    switch config.backend {
                     case .moonshineEn:
                         guard let ms = bundle.moonshine else {
                             throw NSError(
@@ -95,17 +113,38 @@ final class SherpaAsrEngine {
                         try self.bridge.configureSenseVoice(
                             withModel: sv.model.path,
                             tokens: sv.tokens.path,
-                            language: mode.senseVoiceLanguage,
+                            language: config.senseVoiceLanguage,
                             threads: threads
                         )
                     }
 
-                    self.currentMode = mode
+                    self.currentConfig = config
                     self.resetStateInternal()
                     self.isInitialized = true
                     continuation.resume()
                 } catch {
                     self.isInitialized = false
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// 僅重建輕量級 Silero VAD 以套用新的收音靈敏度（不重載大型辨識模型）
+    func updateVadSensitivity(vadURL: URL, sensitivity: MicSensitivity) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            asrQueue.async {
+                do {
+                    try self.bridge.configureVad(
+                        withModelPath: vadURL.path,
+                        threshold: sensitivity.vadThreshold,
+                        minSilenceDuration: 0.55,
+                        minSpeechDuration: sensitivity.minSpeechDuration,
+                        maxSpeechDuration: 15.0
+                    )
+                    self.resetStateInternal()
+                    continuation.resume()
+                } catch {
                     continuation.resume(throwing: error)
                 }
             }
@@ -153,7 +192,7 @@ final class SherpaAsrEngine {
                     NSLog("[SherpaAsrEngine] VAD flush segment: segment=%ld activeBuffer=%ld",
                           padded.count - Self.padSilenceSamples * 2, self.activeSpeechBuffer.count)
                     self.dumpSegmentIfEnabled(padded, tag: "flush")
-                    let decoded = self.decodeSamples(padded) ?? self.draftFallback()
+                    let decoded = self.resolveFinalResult(segDecoded: self.decodeSamples(padded))
                     self.lastDraftText = ""
                     if let decoded {
                         emittedFinal = true
@@ -240,8 +279,16 @@ final class SherpaAsrEngine {
             let speechDetected = bridge.vadIsSpeechDetected()
             latestSpeechDetected = speechDetected
 
+            if speechDetected {
+                silenceAfterSpeechSamples = 0
+            } else if inSpeech {
+                silenceAfterSpeechSamples += chunk.count
+            }
+
             if speechDetected && !inSpeech {
                 inSpeech = true
+                silenceAfterSpeechSamples = 0
+                consecutiveShortDraftCount = 0
                 activeSpeechBuffer.removeAll(keepingCapacity: true)
                 // 前導僅用於草稿顯示（定稿用 Silero 段落本身，已含句首）
                 preRollSizeAtStart = preRollBuffer.count
@@ -263,7 +310,8 @@ final class SherpaAsrEngine {
                           segSamples.count, preRollSizeAtStart, activeSpeechBuffer.count)
                     dumpSegmentIfEnabled(padded, tag: "seg")
 
-                    let decoded = decodeSamples(padded) ?? draftFallback()
+                    let segDecoded = decodeSamples(padded)
+                    let decoded = resolveFinalResult(segDecoded: segDecoded)
                     clearDraftStateInternal()
                     latestSpeechDetected = bridge.vadIsSpeechDetected()
                     emittedFinal = true
@@ -275,25 +323,55 @@ final class SherpaAsrEngine {
                     }
                 }
             }
+
+            // 防蒸發：若 VAD 退出說話狀態超過 0.95 秒仍未吐出 segment，主動將已累積語音／草稿補定稿
+            if inSpeech && !speechDetected && silenceAfterSpeechSamples >= Self.staleSpeechFinalizeSamples {
+                let recovered = resolveFinalResult(segDecoded: nil)
+                clearDraftStateInternal()
+                emittedFinal = true
+                if let recovered {
+                    onSentenceFinalized(recovered)
+                } else {
+                    onDraftUpdated("")
+                }
+            }
         }
 
         onSpeechStateChanged(latestSpeechDetected)
 
         if emittedFinal { return }
 
-        // 每 0.2 秒刷新即時草稿
+        // 動態節流刷新即時草稿（降低持續收音時的 CPU 負載與發熱，同時保留防驟縮閃爍保護）
+        let draftInterval: TimeInterval
+        switch currentConfig.backend {
+        case .moonshineEn:
+            draftInterval = activeSpeechBuffer.count >= Self.longSpeechSamples
+                ? Self.draftIntervalMoonshineLongSec
+                : Self.draftIntervalMoonshineSec
+        case .senseVoice:
+            draftInterval = activeSpeechBuffer.count >= Self.longSpeechSamples
+                ? Self.draftIntervalSenseVoiceLongSec
+                : Self.draftIntervalSenseVoiceSec
+        }
         if inSpeech &&
             activeSpeechBuffer.count >= Self.minDraftSamples &&
             activeSpeechBuffer.count > lastDraftSampleCount &&
-            (now - lastDraftDecodeTime) >= Self.draftIntervalSec {
+            (now - lastDraftDecodeTime) >= draftInterval {
             let decoded = decodeSamples(padSilence(activeSpeechBuffer))
             lastDraftDecodeTime = ProcessInfo.processInfo.systemUptime
             lastDraftSampleCount = activeSpeechBuffer.count
 
             let draft = decoded?.text ?? ""
             if !draft.isEmpty && draft != lastDraftText {
-                lastDraftText = draft
-                onDraftUpdated(draft)
+                let isSuddenShrink = lastDraftText.count >= 12 &&
+                    draft.count < Int(Double(lastDraftText.count) * 0.45)
+                if isSuddenShrink && consecutiveShortDraftCount < 1 {
+                    consecutiveShortDraftCount += 1
+                } else {
+                    consecutiveShortDraftCount = 0
+                    lastDraftText = draft
+                    onDraftUpdated(draft)
+                }
             }
         }
     }
@@ -306,13 +384,39 @@ final class SherpaAsrEngine {
         }
     }
 
-    /// 防蒸發：定稿重新解碼結果為空時，若畫面上已有草稿文字，直接以草稿作為定稿，
-    /// 不再呼叫 onDraftUpdated("") 讓已顯示的文字消失。
+    /// 定稿防蒸發／防截斷：
+    /// - 若 VAD 段落解碼為空，嘗試以完整 activeSpeechBuffer 重解，再不行則沿用畫面上的最後草稿。
+    /// - 若 VAD 段落因音量偏小被切短，導致定稿遠短於已顯示草稿，補解 activeSpeechBuffer 取較完整句。
+    private func resolveFinalResult(segDecoded: AsrFinalResult?) -> AsrFinalResult? {
+        guard let segDecoded else {
+            let fromBuf: AsrFinalResult? = activeSpeechBuffer.count >= Self.minDecodeSamples
+                ? decodeSamples(padSilence(activeSpeechBuffer))
+                : nil
+            return fromBuf ?? draftFallback()
+        }
+
+        if lastDraftText.count >= 12 &&
+            segDecoded.text.count < Int(Double(lastDraftText.count) * 0.45) {
+            let fromBuf: AsrFinalResult? = activeSpeechBuffer.count >= Self.minDecodeSamples
+                ? decodeSamples(padSilence(activeSpeechBuffer))
+                : nil
+            let candidates = [segDecoded, fromBuf, draftFallback()].compactMap { $0 }
+            if let best = candidates.max(by: { $0.text.count < $1.text.count }) {
+                return best
+            }
+        }
+        return segDecoded
+    }
+
+    /// 防蒸發：定稿重新解碼結果為空時，若畫面上已有草稿文字，直接以草稿作為定稿
     private func draftFallback() -> AsrFinalResult? {
         let draft = lastDraftText
         guard !draft.isEmpty else { return nil }
         NSLog("[SherpaAsrEngine] Final decode empty; keeping last draft as final: %@", draft)
-        return AsrFinalResult(text: draft, direction: resolveDirection(mode: currentMode, text: draft, detectedLang: ""))
+        return AsrFinalResult(
+            text: draft,
+            spokenLanguage: Self.detectSpokenLanguage(config: currentConfig, text: draft, detectedLang: "")
+        )
     }
 
     /// 除錯用：將定稿片段（16kHz mono float）存成 16-bit PCM WAV 至 Documents/asr_debug/
@@ -338,9 +442,9 @@ final class SherpaAsrEngine {
         data.append(contentsOf: Array("RIFF".utf8)); appendLE(UInt32(36) + dataBytes)
         data.append(contentsOf: Array("WAVE".utf8))
         data.append(contentsOf: Array("fmt ".utf8)); appendLE(UInt32(16))
-        appendLE(UInt16(1)); appendLE(UInt16(1))              // PCM, mono
-        appendLE(rate); appendLE(rate * 2)                     // sample rate, byte rate
-        appendLE(UInt16(2)); appendLE(UInt16(16))              // block align, bits
+        appendLE(UInt16(1)); appendLE(UInt16(1))
+        appendLE(rate); appendLE(rate * 2)
+        appendLE(UInt16(2)); appendLE(UInt16(16))
         data.append(contentsOf: Array("data".utf8)); appendLE(dataBytes)
         data.reserveCapacity(data.count + samples.count * 2)
         for s in samples {
@@ -365,49 +469,63 @@ final class SherpaAsrEngine {
         guard let res = bridge.decodeFloatSamples(ptr, count: Int32(count), sampleRate: Self.sampleRate) else {
             return nil
         }
-        let cleaned = cleanTranscript(res.text)
+        let cleaned = Self.cleanTranscript(res.text)
         guard !cleaned.isEmpty else { return nil }
-        let direction = resolveDirection(mode: currentMode, text: cleaned, detectedLang: res.lang)
-        return AsrFinalResult(text: cleaned, direction: direction)
+        let spoken = Self.detectSpokenLanguage(config: currentConfig, text: cleaned, detectedLang: res.lang)
+        return AsrFinalResult(text: cleaned, spokenLanguage: spoken)
     }
 
-    private func resolveDirection(
-        mode: TranslationMode,
+    /// 判斷單句實際說出的語種（支援中／英／日／韓／粵）：
+    /// - 鎖定單語模式直接沿用指定語種
+    /// - 多語自動／雙向模式結合文字特徵（諺文→韓、假名→日、漢字→中、拉丁→英）與 SenseVoice lang 標籤
+    static func detectSpokenLanguage(
+        config: ResolvedAsrConfig,
         text: String,
         detectedLang: String
-    ) -> TranslationDirection {
-        switch mode {
-        case .enToZhPro, .enToZhFast:
-            return .enToZh
-        case .zhToEn:
-            return .zhToEn
-        case .autoBidirectional:
-            var cjkCount = 0
-            var latinCount = 0
-            for scalar in text.unicodeScalars {
-                if scalar.value >= 0x4E00 && scalar.value <= 0x9FFF {
-                    cjkCount += 1
-                } else if (scalar.value >= 0x41 && scalar.value <= 0x5A) ||
-                          (scalar.value >= 0x61 && scalar.value <= 0x7A) {
-                    latinCount += 1
-                }
-            }
-            if cjkCount >= 2 || (cjkCount >= 1 && cjkCount * 2 >= latinCount) {
-                return .zhToEn
-            }
-            if latinCount > 0 {
-                return .enToZh
-            }
-            let lowerLang = detectedLang.lowercased()
-            return (lowerLang.contains("zh") || lowerLang.contains("yue")) ? .zhToEn : .enToZh
+    ) -> SpokenLanguage {
+        if let fixed = config.fixedSpokenLanguage {
+            return fixed
         }
+
+        var kanaCount = 0
+        var hangulCount = 0
+        var cjkCount = 0
+        var latinCount = 0
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (0x3040...0x309F).contains(v) || (0x30A0...0x30FF).contains(v) || (0xFF66...0xFF9F).contains(v) {
+                kanaCount += 1
+            } else if (0xAC00...0xD7AF).contains(v) || (0x1100...0x11FF).contains(v) || (0x3130...0x318F).contains(v) {
+                hangulCount += 1
+            } else if (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v) {
+                cjkCount += 1
+            } else if (0x41...0x5A).contains(v) || (0x61...0x7A).contains(v) {
+                latinCount += 1
+            }
+        }
+
+        let normLang = detectedLang.lowercased()
+        if hangulCount >= 1 { return .ko }
+        if kanaCount >= 1 { return .ja }
+        if normLang.contains("ko") { return .ko }
+        // 短純漢字日語（如「了解」「大丈夫」「本当」）保留 SenseVoice 的 <|ja|> 判定；
+        // 長達 6 個以上漢字卻完全無假名時，避免把純中文誤判為日文
+        if normLang.contains("ja") && cjkCount < 6 { return .ja }
+        if normLang.contains("yue") { return .yue }
+        if cjkCount >= 2 || (cjkCount >= 1 && cjkCount * 2 >= latinCount) { return .zh }
+        if normLang.contains("ja") { return .ja }
+        if latinCount > 0 { return .en }
+        if normLang.contains("zh") { return .zh }
+        return .en
     }
 
-    private func cleanTranscript(_ raw: String) -> String {
+    static func cleanTranscript(_ raw: String) -> String {
         let withoutTags = raw.replacingOccurrences(of: "<\\|[^|]+\\|>", with: " ", options: .regularExpression)
-        return withoutTags
+        let cleaned = withoutTags
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        // 過濾純標點／符號雜訊（例如 Moonshine 偶爾對靜音輸出 "."），避免蓋掉有效英文字幕
+        return cleaned.contains(where: { $0.isLetter || $0.isNumber }) ? cleaned : ""
     }
 
     private func appendPreRoll(_ chunk: [Float]) {
@@ -419,8 +537,10 @@ final class SherpaAsrEngine {
 
     private func clearDraftStateInternal() {
         inSpeech = false
+        silenceAfterSpeechSamples = 0
         lastDraftSampleCount = 0
         lastDraftText = ""
+        consecutiveShortDraftCount = 0
         preRollSizeAtStart = 0
         activeSpeechBuffer.removeAll(keepingCapacity: true)
     }

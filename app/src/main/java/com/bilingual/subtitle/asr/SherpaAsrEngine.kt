@@ -4,8 +4,9 @@ import android.os.SystemClock
 import android.util.Log
 import com.bilingual.subtitle.audio.AudioCaptureManager
 import com.bilingual.subtitle.model.AsrBackend
-import com.bilingual.subtitle.model.TranslationDirection
-import com.bilingual.subtitle.model.TranslationMode
+import com.bilingual.subtitle.model.MicSensitivity
+import com.bilingual.subtitle.model.ResolvedAsrConfig
+import com.bilingual.subtitle.model.SpokenLanguage
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig
@@ -27,11 +28,11 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 第一階段 ASR 單句定稿結果（含自動偵測或鎖定的翻譯方向）
+ * 第一階段 ASR 單句定稿結果（含自動偵測或鎖定的語種：中／英／日／韓／粵）
  */
 data class AsrFinalResult(
     val text: String,
-    val direction: TranslationDirection
+    val spokenLanguage: SpokenLanguage
 )
 
 /**
@@ -48,7 +49,12 @@ class SherpaAsrEngine : Closeable {
         private const val TAG = "SherpaAsrEngine"
         private const val SAMPLE_RATE = AudioCaptureManager.SAMPLE_RATE // 16000 Hz
 
-        private const val DRAFT_INTERVAL_MS = 200L
+        private const val DRAFT_INTERVAL_MOONSHINE_MS = 450L
+        private const val DRAFT_INTERVAL_MOONSHINE_LONG_MS = 700L
+        private const val DRAFT_INTERVAL_SENSEVOICE_MS = 300L
+        private const val DRAFT_INTERVAL_SENSEVOICE_LONG_MS = 500L
+        private const val LONG_SPEECH_SAMPLES = SAMPLE_RATE * 5
+        private const val ASR_CPU_THREADS = 2
         private const val MIN_DRAFT_SAMPLES = (SAMPLE_RATE * 0.35f).toInt()
         private const val MIN_DECODE_SAMPLES = (SAMPLE_RATE * 0.15f).toInt()
         /**
@@ -60,6 +66,12 @@ class SherpaAsrEngine : Closeable {
         /** 辨識前補 0.12 秒前後靜音，提升 Moonshine / SenseVoice 句首與句尾完整度 */
         private const val PAD_SILENCE_SAMPLES = (SAMPLE_RATE * 0.12f).toInt()
         private const val MAX_DRAFT_SAMPLES = SAMPLE_RATE * 16
+
+        /**
+         * 若 VAD 進入說話狀態後轉回靜音超過 0.95 秒（明顯大於 minSilenceDuration=0.55s）
+         * 卻仍未吐出 segment，代表 Silero VAD 內部捨棄了輕聲片段；主動補定稿避免草稿蒸發。
+         */
+        private const val STALE_SPEECH_FINALIZE_SAMPLES = (SAMPLE_RATE * 0.95f).toInt()
 
         /**
          * 除錯開關（預設關閉）：設為 true 後，每個定稿片段（含 pad）會存成 WAV 至 filesDir/asr_debug/，
@@ -77,7 +89,14 @@ class SherpaAsrEngine : Closeable {
 
     private var vad: Vad? = null
     private var recognizer: OfflineRecognizer? = null
-    private var currentMode: TranslationMode = TranslationMode.EN_TO_ZH_PRO
+    private var currentConfig: ResolvedAsrConfig = ResolvedAsrConfig(
+        backend = AsrBackend.MOONSHINE_EN,
+        senseVoiceLanguage = "",
+        fixedSpokenLanguage = SpokenLanguage.EN,
+        displayLabel = "Moonshine-Medium-EN"
+    )
+    private var currentVadThreshold: Float = -1f
+    private var currentMinSpeechDuration: Float = -1f
 
     private val preRollBuffer = FloatRingBuffer(PRE_ROLL_SAMPLES)
     private val activeSpeechBuffer = FloatSampleBuffer(SAMPLE_RATE * 4)
@@ -90,47 +109,31 @@ class SherpaAsrEngine : Closeable {
     private var debugDumpCounter = 0
 
     private var inSpeech = false
+    private var silenceAfterSpeechSamples = 0
     private var lastDraftDecodeMs = 0L
     private var lastDraftSampleCount = 0
     private var lastDraftText = ""
+    private var consecutiveShortDraftCount = 0
 
     @Volatile
     var isInitialized: Boolean = false
         private set
 
     /**
-     * 依據指定模式載入 Silero VAD 與對應的 ASR 辨識器（Moonshine 或 SenseVoice）
+     * 依據指定 ASR 組態與收音靈敏度載入 Silero VAD 與對應的 ASR 辨識器（Moonshine 或 SenseVoice）
      */
     suspend fun initialize(
         paths: AsrModelPaths,
-        mode: TranslationMode
+        config: ResolvedAsrConfig,
+        sensitivity: MicSensitivity = MicSensitivity.HIGH
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             synchronized(lock) {
-                // 釋放舊 Recognizer；VAD 可於首次建立後重複使用，降低模式切換耗時
+                // 釋放舊 Recognizer；若 VAD 靈敏度相同則重複使用，降低模式切換耗時
                 releaseRecognizerLocked()
+                configureVadLocked(paths.sileroVadPath, sensitivity)
 
-                if (vad == null) {
-                    val vadConfig = VadModelConfig(
-                        sileroVadModelConfig = SileroVadModelConfig(
-                            model = paths.sileroVadPath,
-                            threshold = 0.28f,
-                            minSilenceDuration = 0.55f,
-                            minSpeechDuration = 0.20f,
-                            windowSize = 512,
-                            maxSpeechDuration = 15.0f
-                        ),
-                        sampleRate = SAMPLE_RATE,
-                        numThreads = 1,
-                        provider = "cpu",
-                        debug = false
-                    )
-                    vad = Vad(assetManager = null, config = vadConfig)
-                } else {
-                    vad?.reset()
-                }
-
-                val modelConfig = when (mode.backend) {
+                val modelConfig = when (config.backend) {
                     AsrBackend.MOONSHINE_EN -> {
                         val ms = requireNotNull(paths.moonshine) {
                             "找不到 Moonshine-Medium-EN 模型，請確認 assets/asr/moonshine/ 檔案完整"
@@ -143,7 +146,7 @@ class SherpaAsrEngine : Closeable {
                                 cachedDecoder = ms.cachedDecoderPath
                             ),
                             tokens = ms.tokensPath,
-                            numThreads = 4,
+                            numThreads = ASR_CPU_THREADS,
                             debug = false,
                             provider = "cpu"
                         )
@@ -156,11 +159,11 @@ class SherpaAsrEngine : Closeable {
                         OfflineModelConfig(
                             senseVoice = OfflineSenseVoiceModelConfig(
                                 model = sv.modelPath,
-                                language = mode.senseVoiceLanguage,
+                                language = config.senseVoiceLanguage,
                                 useInverseTextNormalization = true
                             ),
                             tokens = sv.tokensPath,
-                            numThreads = 4,
+                            numThreads = ASR_CPU_THREADS,
                             debug = false,
                             provider = "cpu"
                         )
@@ -177,12 +180,67 @@ class SherpaAsrEngine : Closeable {
                 )
 
                 recognizer = OfflineRecognizer(assetManager = null, config = recognizerConfig)
-                currentMode = mode
+                currentConfig = config
                 resetStateLocked()
                 isInitialized = true
-                Log.i(TAG, "Sherpa-ONNX initialized for mode=${mode.name} (backend=${mode.backend}, 4T CPU)")
+                Log.i(
+                    TAG,
+                    "Sherpa-ONNX initialized: ${config.displayLabel} (backend=${config.backend}, lang=${config.senseVoiceLanguage}, vad=${sensitivity.vadThreshold}, 4T CPU)"
+                )
             }
             Unit
+        }
+    }
+
+    /**
+     * 僅重建輕量級 Silero VAD 以套用新的收音靈敏度（不重載大型辨識模型，幾乎無感切換）
+     */
+    suspend fun updateVadSensitivity(
+        sileroVadPath: String,
+        sensitivity: MicSensitivity
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            synchronized(lock) {
+                configureVadLocked(sileroVadPath, sensitivity)
+                resetStateLocked()
+            }
+            Unit
+        }
+    }
+
+    private fun configureVadLocked(sileroVadPath: String, sensitivity: MicSensitivity) {
+        val needsRecreate = vad == null ||
+            currentVadThreshold != sensitivity.vadThreshold ||
+            currentMinSpeechDuration != sensitivity.minSpeechDuration
+        if (needsRecreate) {
+            try {
+                vad?.release()
+            } catch (e: Throwable) {
+                Log.w(TAG, "Error releasing previous VAD", e)
+            }
+            val vadConfig = VadModelConfig(
+                sileroVadModelConfig = SileroVadModelConfig(
+                    model = sileroVadPath,
+                    threshold = sensitivity.vadThreshold,
+                    minSilenceDuration = 0.55f,
+                    minSpeechDuration = sensitivity.minSpeechDuration,
+                    windowSize = 512,
+                    maxSpeechDuration = 15.0f
+                ),
+                sampleRate = SAMPLE_RATE,
+                numThreads = 1,
+                provider = "cpu",
+                debug = false
+            )
+            vad = Vad(assetManager = null, config = vadConfig)
+            currentVadThreshold = sensitivity.vadThreshold
+            currentMinSpeechDuration = sensitivity.minSpeechDuration
+            Log.i(
+                TAG,
+                "Silero VAD configured: sensitivity=${sensitivity.name} threshold=${sensitivity.vadThreshold} minSpeech=${sensitivity.minSpeechDuration}"
+            )
+        } else {
+            vad?.reset()
         }
     }
 
@@ -210,8 +268,16 @@ class SherpaAsrEngine : Closeable {
                 val speechDetected = activeVad.isSpeechDetected()
                 latestSpeechDetected = speechDetected
 
+                if (speechDetected) {
+                    silenceAfterSpeechSamples = 0
+                } else if (inSpeech) {
+                    silenceAfterSpeechSamples += chunk.size
+                }
+
                 if (speechDetected && !inSpeech) {
                     inSpeech = true
+                    silenceAfterSpeechSamples = 0
+                    consecutiveShortDraftCount = 0
                     activeSpeechBuffer.clear()
                     // 前導僅用於草稿顯示（定稿用 Silero 段落本身，已含句首）
                     val preRoll = preRollBuffer.snapshot()
@@ -241,14 +307,31 @@ class SherpaAsrEngine : Closeable {
                     )
                     dumpSegmentIfEnabledLocked(padded, "seg")
 
-                    val decoded = decodeSamplesLocked(padded) ?: draftFallbackLocked()
+                    val segDecoded = decodeSamplesLocked(padded)
+                    val decoded = resolveFinalResultLocked(segDecoded)
                     clearDraftStateLocked()
                     latestSpeechDetected = activeVad.isSpeechDetected()
                     emittedFinal = true
 
                     if (decoded != null) {
-                        Log.i(TAG, "ASR finalized [${decoded.direction}]: ${decoded.text}")
+                        Log.i(TAG, "ASR finalized [${decoded.spokenLanguage}]: ${decoded.text}")
                         onSentenceFinalized(decoded)
+                    } else {
+                        onDraftUpdated("")
+                    }
+                }
+
+                // 防蒸發：若 VAD 已退出說話狀態超過 0.95 秒仍未吐出 segment，將已累積的草稿／語音補定稿
+                if (inSpeech &&
+                    !speechDetected &&
+                    silenceAfterSpeechSamples >= STALE_SPEECH_FINALIZE_SAMPLES
+                ) {
+                    val recovered = resolveFinalResultLocked(segDecoded = null)
+                    clearDraftStateLocked()
+                    emittedFinal = true
+                    if (recovered != null) {
+                        Log.i(TAG, "ASR recovered stale speech [${recovered.spokenLanguage}]: ${recovered.text}")
+                        onSentenceFinalized(recovered)
                     } else {
                         onDraftUpdated("")
                     }
@@ -261,11 +344,17 @@ class SherpaAsrEngine : Closeable {
                 return
             }
 
-            // 2. 每 0.2 秒更新上排即時原文草稿
+            // 2. 動態節流更新上排即時原文草稿（避免 Moonshine 每 200ms 滿載重算搶光大核導致發熱降頻）
+            val draftIntervalMs = when (currentConfig.backend) {
+                AsrBackend.MOONSHINE_EN ->
+                    if (activeSpeechBuffer.size >= LONG_SPEECH_SAMPLES) DRAFT_INTERVAL_MOONSHINE_LONG_MS else DRAFT_INTERVAL_MOONSHINE_MS
+                AsrBackend.SENSE_VOICE ->
+                    if (activeSpeechBuffer.size >= LONG_SPEECH_SAMPLES) DRAFT_INTERVAL_SENSEVOICE_LONG_MS else DRAFT_INTERVAL_SENSEVOICE_MS
+            }
             if (inSpeech &&
                 activeSpeechBuffer.size >= MIN_DRAFT_SAMPLES &&
                 activeSpeechBuffer.size > lastDraftSampleCount &&
-                nowMs - lastDraftDecodeMs >= DRAFT_INTERVAL_MS
+                nowMs - lastDraftDecodeMs >= draftIntervalMs
             ) {
                 val snapshot = padSilence(activeSpeechBuffer.toFloatArray())
                 val decoded = decodeSamplesLocked(snapshot)
@@ -274,8 +363,16 @@ class SherpaAsrEngine : Closeable {
 
                 val draftText = decoded?.text.orEmpty()
                 if (draftText.isNotEmpty() && draftText != lastDraftText) {
-                    lastDraftText = draftText
-                    onDraftUpdated(draftText)
+                    val isSuddenShrink = lastDraftText.length >= 12 &&
+                        draftText.length < (lastDraftText.length * 0.45f).toInt()
+                    if (isSuddenShrink && consecutiveShortDraftCount < 1) {
+                        // 單次解碼抖動變短時先保留舊草稿，避免英文字幕閃一下又消失
+                        consecutiveShortDraftCount++
+                    } else {
+                        consecutiveShortDraftCount = 0
+                        lastDraftText = draftText
+                        onDraftUpdated(draftText)
+                    }
                 }
             }
         }
@@ -349,11 +446,11 @@ class SherpaAsrEngine : Closeable {
             if (cleaned.isEmpty()) {
                 null
             } else {
-                val direction = resolveDirection(currentMode, cleaned, result.lang)
-                AsrFinalResult(text = cleaned, direction = direction)
+                val spokenLang = detectSpokenLanguage(currentConfig, cleaned, result.lang)
+                AsrFinalResult(text = cleaned, spokenLanguage = spokenLang)
             }
         } catch (e: Throwable) {
-            Log.e(TAG, "ASR decode failed (mode=${currentMode.name})", e)
+            Log.e(TAG, "ASR decode failed (config=${currentConfig.displayLabel})", e)
             null
         } finally {
             stream.release()
@@ -361,58 +458,102 @@ class SherpaAsrEngine : Closeable {
     }
 
     /**
-     * 判斷單句實際翻譯方向：
-     * - 鎖定模式直接沿用指定方向
-     * - AUTO_BIDIRECTIONAL 結合中文字元數（支援台灣中英夾雜）與 SenseVoice lang 標籤，避免誤跳日韓文
+     * 判斷單句實際說出的語種（支援中／英／日／韓／粵）：
+     * - 鎖定單語模式直接沿用指定語種
+     * - 多語自動／雙向模式結合文字特徵（平片假名→日、諺文→韓、漢字→中、拉丁→英）與 SenseVoice lang 標籤
      */
-    private fun resolveDirection(
-        mode: TranslationMode,
+    private fun detectSpokenLanguage(
+        config: ResolvedAsrConfig,
         text: String,
         detectedLang: String
-    ): TranslationDirection = when (mode) {
-        TranslationMode.EN_TO_ZH_PRO,
-        TranslationMode.EN_TO_ZH_FAST -> TranslationDirection.EN_TO_ZH
+    ): SpokenLanguage {
+        config.fixedSpokenLanguage?.let { return it }
 
-        TranslationMode.ZH_TO_EN -> TranslationDirection.ZH_TO_EN
-
-        TranslationMode.AUTO_BIDIRECTIONAL -> {
-            var cjkCount = 0
-            var latinCount = 0
-            for (ch in text) {
-                when {
-                    ch in '\u4E00'..'\u9FFF' -> cjkCount++
-                    ch in 'A'..'Z' || ch in 'a'..'z' -> latinCount++
-                }
-            }
+        var kanaCount = 0
+        var hangulCount = 0
+        var cjkCount = 0
+        var latinCount = 0
+        for (ch in text) {
             when {
-                // 含 2 個以上中文字，或中文字占比高（涵蓋「這個 API 很慢」等中英混講）→ 翻英文
-                cjkCount >= 2 || (cjkCount >= 1 && cjkCount * 2 >= latinCount) -> TranslationDirection.ZH_TO_EN
-                latinCount > 0 -> TranslationDirection.EN_TO_ZH
-                else -> {
-                    val normLang = detectedLang.lowercase()
-                    if (normLang.contains("zh") || normLang.contains("yue")) {
-                        TranslationDirection.ZH_TO_EN
-                    } else {
-                        TranslationDirection.EN_TO_ZH
-                    }
-                }
+                ch in '\u3040'..'\u309F' || ch in '\u30A0'..'\u30FF' || ch in '\uFF66'..'\uFF9F' -> kanaCount++
+                ch in '\uAC00'..'\uD7AF' || ch in '\u1100'..'\u11FF' || ch in '\u3130'..'\u318F' -> hangulCount++
+                ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF' -> cjkCount++
+                ch in 'A'..'Z' || ch in 'a'..'z' -> latinCount++
             }
+        }
+
+        val normLang = detectedLang.lowercase()
+        return when {
+            hangulCount >= 1 -> SpokenLanguage.KO
+            kanaCount >= 1 -> SpokenLanguage.JA
+            normLang.contains("ko") -> SpokenLanguage.KO
+            // 短純漢字日語（如「了解」「大丈夫」「本当」）保留 SenseVoice 的 <|ja|> 判定；
+            // 若長達 6 個以上漢字卻完全無假名，避免把純中文誤判成日文
+            normLang.contains("ja") && cjkCount < 6 -> SpokenLanguage.JA
+            normLang.contains("yue") -> SpokenLanguage.YUE
+            // 含 2 個以上漢字，或漢字占比高（涵蓋「這個 API 很慢」等中英夾雜）
+            cjkCount >= 2 || (cjkCount >= 1 && cjkCount * 2 >= latinCount) -> SpokenLanguage.ZH
+            normLang.contains("ja") -> SpokenLanguage.JA
+            latinCount > 0 -> SpokenLanguage.EN
+            normLang.contains("zh") -> SpokenLanguage.ZH
+            else -> SpokenLanguage.EN
         }
     }
 
     private fun cleanTranscript(raw: String): String {
-        return raw
+        val cleaned = raw
             .replace(SPECIAL_TAG_REGEX, " ")
             .replace(MULTI_SPACE_REGEX, " ")
             .trim()
+        // 過濾純標點／符號雜訊（例如 Moonshine 偶爾對靜音輸出 "."），避免蓋掉有效英文字幕
+        return if (cleaned.any { it.isLetterOrDigit() }) cleaned else ""
     }
 
     private fun clearDraftStateLocked() {
         inSpeech = false
+        silenceAfterSpeechSamples = 0
         lastDraftSampleCount = 0
         lastDraftText = ""
+        consecutiveShortDraftCount = 0
         preRollSizeAtStart = 0
         activeSpeechBuffer.clear()
+    }
+
+    /**
+     * 定稿防蒸發／防截斷：
+     * - 若 VAD 段落解碼為空，嘗試以完整 activeSpeechBuffer 重解，再不行則沿用畫面上的最後草稿。
+     * - 若 VAD 段落因聲音偏小被切短，導致定稿字數遠少於已顯示的草稿，補解 activeSpeechBuffer 取較完整句。
+     */
+    private fun resolveFinalResultLocked(segDecoded: AsrFinalResult?): AsrFinalResult? {
+        if (segDecoded == null) {
+            val fromBuf = if (activeSpeechBuffer.size >= MIN_DECODE_SAMPLES) {
+                decodeSamplesLocked(padSilence(activeSpeechBuffer.toFloatArray()))
+            } else {
+                null
+            }
+            return fromBuf ?: draftFallbackLocked()
+        }
+
+        if (lastDraftText.length >= 12 &&
+            segDecoded.text.length < (lastDraftText.length * 0.45f).toInt()
+        ) {
+            val fromBuf = if (activeSpeechBuffer.size >= MIN_DECODE_SAMPLES) {
+                decodeSamplesLocked(padSilence(activeSpeechBuffer.toFloatArray()))
+            } else {
+                null
+            }
+            val draftRes = draftFallbackLocked()
+            val best = listOfNotNull(segDecoded, fromBuf, draftRes).maxByOrNull { it.text.length }
+            if (best != null && best.text != segDecoded.text) {
+                Log.w(
+                    TAG,
+                    "VAD final decode too short (\"${segDecoded.text}\"), preserved richer text: \"${best.text}\""
+                )
+            }
+            return best ?: segDecoded
+        }
+
+        return segDecoded
     }
 
     /**
@@ -423,7 +564,10 @@ class SherpaAsrEngine : Closeable {
         val draft = lastDraftText
         if (draft.isEmpty()) return null
         Log.w(TAG, "Final decode empty; keeping last draft as final: $draft")
-        return AsrFinalResult(text = draft, direction = resolveDirection(currentMode, draft, ""))
+        return AsrFinalResult(
+            text = draft,
+            spokenLanguage = detectSpokenLanguage(currentConfig, draft, "")
+        )
     }
 
     /** 除錯用：將定稿片段（16kHz mono float）存成 16-bit PCM WAV */
@@ -493,6 +637,8 @@ class SherpaAsrEngine : Closeable {
             Log.w(TAG, "Error releasing VAD", e)
         }
         vad = null
+        currentVadThreshold = -1f
+        currentMinSpeechDuration = -1f
         resetStateLocked()
     }
 }

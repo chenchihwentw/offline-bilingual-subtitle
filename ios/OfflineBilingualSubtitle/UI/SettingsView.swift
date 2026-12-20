@@ -127,6 +127,23 @@ struct SettingsView: View {
     private var preferencesSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
+                Text(s.micSensitivityTitle)
+                Picker(s.micSensitivityTitle, selection: $settings.micSensitivity) {
+                    Text(s.sensitivityNormal).tag(MicSensitivity.normal)
+                    Text(s.sensitivityHigh).tag(MicSensitivity.high)
+                    Text(s.sensitivityUltra).tag(MicSensitivity.ultra)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                Text(s.sensitivityHint)
+                    .font(.footnote)
+                    .foregroundColor(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 6)
+            .listRowBackground(Theme.card)
+
+            VStack(alignment: .leading, spacing: 10) {
                 Text(s.englishRecognition)
                 Picker(s.englishRecognition, selection: $settings.englishRecognition) {
                     Text(s.accuracyFirst).tag(EnglishRecognitionPreference.accuracy)

@@ -56,7 +56,7 @@ enum ChineseScriptPreference: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// 翻譯方向：聽中文翻英文、聽英文翻中文、自動辨識中英互譯
+/// 舊版翻譯方向啟動參數（供既有 UI 測試相容映射）
 enum TranslationDirectionPreference: String, CaseIterable, Identifiable {
     case zhToEn
     case enToZh
@@ -73,7 +73,7 @@ enum EnglishRecognitionPreference: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// 字幕字級
+/// 字幕字級（預設緊湊小字，減少直式螢幕折行）
 enum CaptionSize: String, CaseIterable, Identifiable {
     case small
     case medium
@@ -84,17 +84,17 @@ enum CaptionSize: String, CaseIterable, Identifiable {
     /// 譯文字級（pt）；原文固定比譯文小
     var translationPointSize: CGFloat {
         switch self {
-        case .small: return 22
-        case .medium: return 26
-        case .large: return 31
+        case .small: return 16
+        case .medium: return 19
+        case .large: return 23
         }
     }
 
     var sourcePointSize: CGFloat {
         switch self {
-        case .small: return 15
-        case .medium: return 17
-        case .large: return 20
+        case .small: return 14
+        case .medium: return 16
+        case .large: return 19
         }
     }
 
@@ -174,7 +174,12 @@ final class AppSettings: ObservableObject {
         static let uiLanguage = "uiLanguage"
         static let chineseScript = "chineseScript"
         static let direction = "translationDirection"
+        static let sourceLanguage = "sourceLanguage"
+        static let targetLanguage = "targetLanguage"
+        static let lastTranslationTarget = "lastTranslationTarget"
+        static let isBidirectional = "isBidirectional"
         static let englishRecognition = "englishRecognition"
+        static let micSensitivity = "micSensitivity"
         static let captionSize = "captionSize"
     }
 
@@ -188,11 +193,39 @@ final class AppSettings: ObservableObject {
     @Published var chineseScriptPreference: ChineseScriptPreference {
         didSet { defaults.set(chineseScriptPreference.rawValue, forKey: Key.chineseScript) }
     }
-    @Published var direction: TranslationDirectionPreference {
-        didSet { defaults.set(direction.rawValue, forKey: Key.direction) }
+    @Published var sourceLanguage: SourceLanguageOption {
+        didSet { defaults.set(sourceLanguage.rawValue, forKey: Key.sourceLanguage) }
+    }
+    @Published var targetLanguage: TargetLanguage {
+        didSet {
+            defaults.set(targetLanguage.rawValue, forKey: Key.targetLanguage)
+            if !targetLanguage.isRecordOnly {
+                lastTranslationTarget = targetLanguage
+            }
+        }
+    }
+    @Published var lastTranslationTarget: TargetLanguage {
+        didSet {
+            if !lastTranslationTarget.isRecordOnly {
+                defaults.set(lastTranslationTarget.rawValue, forKey: Key.lastTranslationTarget)
+            }
+        }
+    }
+    @Published var isBidirectional: Bool {
+        didSet { defaults.set(isBidirectional, forKey: Key.isBidirectional) }
     }
     @Published var englishRecognition: EnglishRecognitionPreference {
-        didSet { defaults.set(englishRecognition.rawValue, forKey: Key.englishRecognition) }
+        didSet {
+            defaults.set(englishRecognition.rawValue, forKey: Key.englishRecognition)
+            if sourceLanguage == .enPro && englishRecognition == .speed {
+                sourceLanguage = .enFast
+            } else if sourceLanguage == .enFast && englishRecognition == .accuracy {
+                sourceLanguage = .enPro
+            }
+        }
+    }
+    @Published var micSensitivity: MicSensitivity {
+        didSet { defaults.set(micSensitivity.rawValue, forKey: Key.micSensitivity) }
     }
     @Published var captionSize: CaptionSize {
         didSet { defaults.set(captionSize.rawValue, forKey: Key.captionSize) }
@@ -206,11 +239,53 @@ final class AppSettings: ObservableObject {
         self.defaults = defaults
         self.systemLanguage = systemLanguage
         self.systemChinese = systemChinese
-        uiLanguagePreference = UILanguagePreference(rawValue: defaults.string(forKey: Key.uiLanguage) ?? "") ?? .system
-        chineseScriptPreference = ChineseScriptPreference(rawValue: defaults.string(forKey: Key.chineseScript) ?? "") ?? .auto
-        direction = TranslationDirectionPreference(rawValue: defaults.string(forKey: Key.direction) ?? "") ?? .auto
-        englishRecognition = EnglishRecognitionPreference(rawValue: defaults.string(forKey: Key.englishRecognition) ?? "") ?? .accuracy
-        captionSize = CaptionSize(rawValue: defaults.string(forKey: Key.captionSize) ?? "") ?? .medium
+
+        let uiPref = UILanguagePreference(rawValue: defaults.string(forKey: Key.uiLanguage) ?? "") ?? .system
+        let scriptPref = ChineseScriptPreference(rawValue: defaults.string(forKey: Key.chineseScript) ?? "") ?? .auto
+        let engRec = EnglishRecognitionPreference(rawValue: defaults.string(forKey: Key.englishRecognition) ?? "") ?? .accuracy
+        let resolvedUi = LanguageResolver.uiLanguage(preference: uiPref, system: systemLanguage)
+        let resolvedScript = LanguageResolver.chineseScript(preference: scriptPref, uiLanguage: resolvedUi, systemChinese: systemChinese)
+        let defaultZhTarget: TargetLanguage = resolvedScript == .hans ? .zhCn : .zhTw
+
+        self.uiLanguagePreference = uiPref
+        self.chineseScriptPreference = scriptPref
+        self.englishRecognition = engRec
+        self.micSensitivity = MicSensitivity(rawValue: defaults.string(forKey: Key.micSensitivity) ?? "") ?? .high
+        self.captionSize = CaptionSize(rawValue: defaults.string(forKey: Key.captionSize) ?? "") ?? .small
+
+        if let savedSource = defaults.string(forKey: Key.sourceLanguage).flatMap(SourceLanguageOption.init(rawValue:)),
+           let savedTarget = defaults.string(forKey: Key.targetLanguage).flatMap(TargetLanguage.init(rawValue:)) {
+            self.sourceLanguage = savedSource
+            self.targetLanguage = savedTarget
+            let savedLast = defaults.string(forKey: Key.lastTranslationTarget).flatMap(TargetLanguage.init(rawValue:))
+            self.lastTranslationTarget = (savedLast?.isRecordOnly == false ? savedLast : nil)
+                ?? (savedTarget.isRecordOnly ? defaultZhTarget : savedTarget)
+            self.isBidirectional = defaults.bool(forKey: Key.isBidirectional)
+        } else if let legacy = defaults.string(forKey: Key.direction).flatMap(TranslationDirectionPreference.init(rawValue:)) {
+            // 相容舊版設定與 UI 測試啟動參數 `-translationDirection`
+            switch legacy {
+            case .zhToEn:
+                self.sourceLanguage = .zh
+                self.targetLanguage = .en
+                self.lastTranslationTarget = .en
+                self.isBidirectional = false
+            case .enToZh:
+                self.sourceLanguage = engRec == .accuracy ? .enPro : .enFast
+                self.targetLanguage = defaultZhTarget
+                self.lastTranslationTarget = defaultZhTarget
+                self.isBidirectional = false
+            case .auto:
+                self.sourceLanguage = .auto
+                self.targetLanguage = defaultZhTarget
+                self.lastTranslationTarget = defaultZhTarget
+                self.isBidirectional = true
+            }
+        } else {
+            self.sourceLanguage = .auto
+            self.targetLanguage = defaultZhTarget
+            self.lastTranslationTarget = defaultZhTarget
+            self.isBidirectional = true
+        }
     }
 
     /// 手機系統（含單一 App 語言設定）目前對應的介面語言，供「跟隨系統」顯示

@@ -29,6 +29,7 @@ final class FileAudioInput: AudioInput {
     }
 
     func startCapture(
+        getSensitivity: @escaping () -> MicSensitivity,
         onAudioChunk: @escaping ([Float]) -> Void,
         onMeterUpdated: @escaping (AudioMeterState) -> Void,
         onEvent: @escaping (AudioCaptureEvent) -> Void

@@ -14,6 +14,7 @@ enum AudioCaptureEvent {
 /// 收音來源：正式版是麥克風；Debug 版可改用音檔做自動測試
 protocol AudioInput: AnyObject {
     func startCapture(
+        getSensitivity: @escaping () -> MicSensitivity,
         onAudioChunk: @escaping ([Float]) -> Void,
         onMeterUpdated: @escaping (AudioMeterState) -> Void,
         onEvent: @escaping (AudioCaptureEvent) -> Void
@@ -30,6 +31,8 @@ protocol AudioInput: AnyObject {
 final class AudioCaptureManager: AudioInput {
 
     static let targetSampleRate: Double = 16000.0
+    /// 軟限幅起始點（約 -3.7 dBFS），以下完全線性，小音量保留完整增益、大音量平滑壓縮不破音
+    private static let softLimitKnee: Float = 0.65
 
     private var engine = AVAudioEngine()
     private var isRunning = false
@@ -39,6 +42,7 @@ final class AudioCaptureManager: AudioInput {
     private var consecutiveZeroBuffers = 0
     private var hasEverSeenNonZero = false
 
+    private var getSensitivity: (() -> MicSensitivity)?
     private var onAudioChunk: (([Float]) -> Void)?
     private var onMeterUpdated: ((AudioMeterState) -> Void)?
     private var onEvent: ((AudioCaptureEvent) -> Void)?
@@ -78,12 +82,14 @@ final class AudioCaptureManager: AudioInput {
     }
 
     func startCapture(
+        getSensitivity: @escaping () -> MicSensitivity,
         onAudioChunk: @escaping ([Float]) -> Void,
         onMeterUpdated: @escaping (AudioMeterState) -> Void,
         onEvent: @escaping (AudioCaptureEvent) -> Void
     ) throws {
         stopCapture()
 
+        self.getSensitivity = getSensitivity
         self.onAudioChunk = onAudioChunk
         self.onMeterUpdated = onMeterUpdated
         self.onEvent = onEvent
@@ -100,6 +106,7 @@ final class AudioCaptureManager: AudioInput {
         wantsCapture = false
         isInterrupted = false
         stopEngine()
+        getSensitivity = nil
         onAudioChunk = nil
         onMeterUpdated = nil
         onEvent = nil
@@ -296,24 +303,26 @@ final class AudioCaptureManager: AudioInput {
         }
 
         let count = Int(outputBuffer.frameLength)
-        // 註：Android 對 UNPROCESSED 音源加了 +6dB 增益 + tanh 軟限幅（因關閉 AGC 後電平偏低）。
-        // iOS `.measurement` 模式同樣關閉 AGC，曾考慮比照加增益，但目前刻意不加：
-        // 先在 Android 實機驗證增益對句首收音與雜訊幻覺的影響，再決定是否同步到 iOS。
-        let samples = Array(UnsafeBufferPointer(start: channelData, count: count))
+        // `.measurement` 關閉系統 AGC 後小聲人聲電平偏低：依靈敏度給予線性增益並以 tanh 軟限幅防止大音量破音
+        let gain = getSensitivity?().gain ?? MicSensitivity.high.gain
+        var samples = [Float](repeating: 0, count: count)
+        var sumSqEffective: Double = 0
+        var rawPeak: Float = 0
 
-        var sumSq: Double = 0
-        var peak: Float = 0
-        for s in samples {
-            sumSq += Double(s * s)
-            let a = abs(s)
-            if a > peak { peak = a }
+        for i in 0..<count {
+            let raw = channelData[i]
+            let boosted = gain == 1.0 ? raw : Self.softLimit(raw * gain)
+            samples[i] = boosted
+            sumSqEffective += Double(boosted * boosted)
+            let a = abs(raw)
+            if a > rawPeak { rawPeak = a }
         }
 
-        let rms = Float(sqrt(sumSq / Double(count)))
+        let rms = Float(sqrt(sumSqEffective / Double(count)))
         let db: Float = rms > 1e-6 ? Float(20.0 * log10(Double(rms))) : -60.0
         let normalized = min(max((db + 60.0) / 54.0, 0.0), 1.0)
 
-        if peak > 1e-5 {
+        if rawPeak > 1e-5 {
             hasEverSeenNonZero = true
             consecutiveZeroBuffers = 0
         } else {
@@ -323,5 +332,14 @@ final class AudioCaptureManager: AudioInput {
         let isDeadSilent = !hasEverSeenNonZero && consecutiveZeroBuffers >= 24
         onMeterUpdated(AudioMeterState(level: normalized, db: db, isDeadSilent: isDeadSilent))
         onAudioChunk(samples)
+    }
+
+    /// 軟限幅：|x| <= softLimitKnee 時完全線性，超過後以 tanh 平滑壓縮在 (-1, 1) 內
+    private static func softLimit(_ x: Float) -> Float {
+        let a = abs(x)
+        if a <= softLimitKnee { return x }
+        let headroom = 1.0 - softLimitKnee
+        let compressed = softLimitKnee + headroom * tanh((a - softLimitKnee) / headroom)
+        return x < 0 ? -compressed : compressed
     }
 }

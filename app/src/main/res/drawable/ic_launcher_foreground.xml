@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 上排氣泡（原文：亮白微灰） -->
+    <path
+        android:fillColor="#FFF1F5F9"
+        android:pathData="M33,29 L56,29 A6,6 0 0,1 62,35 L62,46 A6,6 0 0,1 56,52 L37.5,52 L29,58 L32,52 A6,6 0 0,1 27,46 L27,35 A6,6 0 0,1 33,29 Z" />
+
+    <!-- 上排氣泡內的兩條字幕線 -->
+    <path
+        android:fillColor="#FF1E293B"
+        android:pathData="M34.75,35.5 L54.25,35.5 A1.75,1.75 0 0,1 54.25,39 L34.75,39 A1.75,1.75 0 0,1 34.75,35.5 Z" />
+    <path
+        android:fillColor="#FF1E293B"
+        android:pathData="M34.75,42.5 L46.75,42.5 A1.75,1.75 0 0,1 46.75,46 L34.75,46 A1.75,1.75 0 0,1 34.75,42.5 Z" />
+
+    <!-- 下排氣泡外框分隔陰影（與上排氣泡拉出乾淨層次） -->
+    <path
+        android:fillColor="#FF101827"
+        android:pathData="M52,44 L75,44 A8,8 0 0,1 83,52 L83,63 A8,8 0 0,1 78.2,70.3 L81,76.8 L69.8,71 L52,71 A8,8 0 0,1 44,63 L44,52 A8,8 0 0,1 52,44 Z" />
+
+    <!-- 下排氣泡（譯文：天藍色漸層，呼應 App 譯文字色 #7DD3FC） -->
+    <path android:pathData="M52,46 L75,46 A6,6 0 0,1 81,52 L81,63 A6,6 0 0,1 76,69 L79,75 L70.5,69 L52,69 A6,6 0 0,1 46,63 L46,52 A6,6 0 0,1 52,46 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="81"
+                android:endY="75"
+                android:startX="46"
+                android:startY="46"
+                android:type="linear">
+                <item
+                    android:color="#FF93E2FF"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF67C9FA"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 下排氣泡內的兩條字幕線 -->
+    <path
+        android:fillColor="#FF0F2942"
+        android:pathData="M53.75,52.5 L73.25,52.5 A1.75,1.75 0 0,1 73.25,56 L53.75,56 A1.75,1.75 0 0,1 53.75,52.5 Z" />
+    <path
+        android:fillColor="#FF0F2942"
+        android:pathData="M53.75,59.5 L65.75,59.5 A1.75,1.75 0 0,1 65.75,63 L53.75,63 A1.75,1.75 0 0,1 53.75,59.5 Z" />
+
+</vector>

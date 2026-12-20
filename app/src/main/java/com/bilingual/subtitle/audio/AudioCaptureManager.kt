@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.util.Log
+import com.bilingual.subtitle.model.MicSensitivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -63,8 +64,8 @@ class AudioCaptureManager {
         /** 即使全部音源皆降級後仍連續 24 個 chunk（約 1.5 秒）全為 0，通知 UI 顯示麥克風無訊號警告 */
         private const val ZERO_CHUNKS_FOR_DEAD_ALERT = 24
 
-        /** 軟限幅起始點（約 -4.4 dBFS），以下完全線性 */
-        private const val SOFT_LIMIT_KNEE = 0.6f
+        /** 軟限幅起始點（約 -3.7 dBFS），以下完全線性，小音量保留完整增益、大音量平滑壓縮不破音 */
+        private const val SOFT_LIMIT_KNEE = 0.65f
 
         private val SOURCE_CANDIDATES = listOf(
             MediaRecorder.AudioSource.UNPROCESSED to ActiveAudioSource.UNPROCESSED,
@@ -78,6 +79,7 @@ class AudioCaptureManager {
      */
     @SuppressLint("MissingPermission")
     fun captureAudioFlow(
+        getSensitivity: () -> MicSensitivity = { MicSensitivity.HIGH },
         onAudioSourceSelected: (ActiveAudioSource) -> Unit = {},
         onMeterUpdated: (AudioMeterState) -> Unit = {}
     ): Flow<FloatArray> = flow {
@@ -126,26 +128,31 @@ class AudioCaptureManager {
                         break
                     }
 
-                    // UNPROCESSED 關閉硬體 AGC 後在華為機型上原始電平偏低，給予 +6dB (2.0x) 增益避免句首輕音被 Silero VAD 漏接；
-                    // 大音量以 tanh 軟限幅壓縮（小訊號維持線性），避免硬截斷破音
-                    val gain = if (source == ActiveAudioSource.UNPROCESSED) 2.0f else 1.0f
+                    // 依目前靈敏度給予線性增益（華為 UNPROCESSED 原始電平偏低，預設 4.5x / +13dB），
+                    // 大音量以 tanh 軟限幅平滑壓縮，小音量維持線性以提升 Silero VAD 與 ASR 捕捉能力
+                    val sensitivity = getSensitivity()
+                    val gain = if (source == ActiveAudioSource.UNPROCESSED) {
+                        sensitivity.unprocessedGain
+                    } else {
+                        sensitivity.processedGain
+                    }
                     val floatChunk = FloatArray(readCount)
-                    var sumSq = 0.0
-                    var peak = 0f
+                    var sumSqEffective = 0.0
+                    var rawPeak = 0f
                     for (i in 0 until readCount) {
                         val raw = shortBuffer[i] * PCM16_SCALE
-                        floatChunk[i] = if (gain == 1.0f) raw else softLimit(raw * gain)
-                        // 音量表與靜音偵測使用增益前的原始電平，反映麥克風真實狀態
-                        sumSq += raw * raw
+                        val boosted = if (gain == 1.0f) raw else softLimit(raw * gain)
+                        floatChunk[i] = boosted
+                        sumSqEffective += boosted * boosted
                         val a = abs(raw)
-                        if (a > peak) peak = a
+                        if (a > rawPeak) rawPeak = a
                     }
 
-                    val rms = sqrt(sumSq / readCount).toFloat()
+                    val rms = sqrt(sumSqEffective / readCount).toFloat()
                     val db = if (rms > 1e-6f) (20.0 * log10(rms.toDouble())).toFloat() else -60f
                     val normalizedLevel = ((db + 60f) / 54f).coerceIn(0f, 1f)
 
-                    if (peak > 1e-5f) {
+                    if (rawPeak > 1e-5f) {
                         hasEverSeenNonZero = true
                         consecutiveZeroChunks = 0
                     } else {
@@ -156,7 +163,7 @@ class AudioCaptureManager {
                     if (chunkCounter % 32 == 0) {
                         Log.d(
                             TAG,
-                            "Mic[${source.name}] rms=${"%.5f".format(rms)} peak=${"%.5f".format(peak)} db=${"%.1f".format(db)} zeroChunks=$consecutiveZeroChunks"
+                            "Mic[${source.name}/${sensitivity.name}] rms=${"%.5f".format(rms)} rawPeak=${"%.5f".format(rawPeak)} db=${"%.1f".format(db)} zeroChunks=$consecutiveZeroChunks"
                         )
                     }
 

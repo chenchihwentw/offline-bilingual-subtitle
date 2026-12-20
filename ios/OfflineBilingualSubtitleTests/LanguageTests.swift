@@ -49,19 +49,27 @@ final class LanguageResolverTests: XCTestCase {
         XCTAssertEqual(settings.uiLanguagePreference, .system)
         XCTAssertEqual(settings.uiLanguage, .zhHant)
         XCTAssertEqual(settings.chineseScript, .hant)
+        XCTAssertEqual(settings.micSensitivity, .high)
+        XCTAssertEqual(settings.captionSize, .small)
         XCTAssertEqual(settings.strings.appTitle, Strings.zhHant.appTitle)
 
         settings.uiLanguagePreference = .en
         XCTAssertEqual(settings.strings.appTitle, Strings.en.appTitle)
         XCTAssertEqual(settings.chineseScript, .hant, "英文介面的譯文看手機語言")
         settings.chineseScriptPreference = .hans
-        settings.direction = .zhToEn
+        settings.sourceLanguage = .ja
+        settings.targetLanguage = .zhCn
+        settings.isBidirectional = true
+        settings.micSensitivity = .ultra
         settings.captionSize = .large
 
         let reloaded = AppSettings(defaults: defaults, systemLanguage: .zhHant, systemChinese: .hant)
         XCTAssertEqual(reloaded.uiLanguagePreference, .en)
         XCTAssertEqual(reloaded.chineseScript, .hans)
-        XCTAssertEqual(reloaded.direction, .zhToEn)
+        XCTAssertEqual(reloaded.sourceLanguage, .ja)
+        XCTAssertEqual(reloaded.targetLanguage, .zhCn)
+        XCTAssertTrue(reloaded.isBidirectional)
+        XCTAssertEqual(reloaded.micSensitivity, .ultra)
         XCTAssertEqual(reloaded.captionSize, .large)
     }
 }
@@ -102,61 +110,101 @@ final class ChineseConverterTests: XCTestCase {
     }
 }
 
-/// 翻譯方向與英文辨識方式 → 實際模式
-final class TranslationModeTests: XCTestCase {
+/// 來源語言與雙向開關 → 實際 ASR 組態
+final class ResolvedAsrConfigTests: XCTestCase {
     func testResolveWithAllModels() {
-        XCTAssertEqual(TranslationMode.resolve(direction: .enToZh, recognition: .accuracy, hasMoonshine: true, hasSenseVoice: true), .enToZhPro)
-        XCTAssertEqual(TranslationMode.resolve(direction: .enToZh, recognition: .speed, hasMoonshine: true, hasSenseVoice: true), .enToZhFast)
-        XCTAssertEqual(TranslationMode.resolve(direction: .zhToEn, recognition: .accuracy, hasMoonshine: true, hasSenseVoice: true), .zhToEn)
-        XCTAssertEqual(TranslationMode.resolve(direction: .auto, recognition: .accuracy, hasMoonshine: true, hasSenseVoice: true), .autoBidirectional)
+        XCTAssertEqual(
+            ResolvedAsrConfig.resolve(source: .enPro, isBidirectional: false, isRecordOnly: false, hasMoonshine: true, hasSenseVoice: true),
+            ResolvedAsrConfig(backend: .moonshineEn, senseVoiceLanguage: "", fixedSpokenLanguage: .en)
+        )
+        XCTAssertEqual(
+            ResolvedAsrConfig.resolve(source: .ja, isBidirectional: false, isRecordOnly: false, hasMoonshine: true, hasSenseVoice: true),
+            ResolvedAsrConfig(backend: .senseVoice, senseVoiceLanguage: "ja", fixedSpokenLanguage: .ja)
+        )
+        // 開啟雙向互譯時自動切 SenseVoice auto 收聽雙方語音
+        XCTAssertEqual(
+            ResolvedAsrConfig.resolve(source: .enPro, isBidirectional: true, isRecordOnly: false, hasMoonshine: true, hasSenseVoice: true),
+            ResolvedAsrConfig(backend: .senseVoice, senseVoiceLanguage: "auto", fixedSpokenLanguage: nil)
+        )
+        // 純記錄模式下保留原本鎖定的高精度英文模型
+        XCTAssertEqual(
+            ResolvedAsrConfig.resolve(source: .enPro, isBidirectional: true, isRecordOnly: true, hasMoonshine: true, hasSenseVoice: true),
+            ResolvedAsrConfig(backend: .moonshineEn, senseVoiceLanguage: "", fixedSpokenLanguage: .en)
+        )
     }
 
-    func testResolveFallsBackToWhatIsInstalled() {
-        // 準確優先但沒有 Moonshine：英文改用 SenseVoice
-        XCTAssertEqual(TranslationMode.resolve(direction: .enToZh, recognition: .accuracy, hasMoonshine: false, hasSenseVoice: true), .enToZhFast)
-        // 只有 Moonshine：任何方向都只能英翻中
-        XCTAssertEqual(TranslationMode.resolve(direction: .enToZh, recognition: .speed, hasMoonshine: true, hasSenseVoice: false), .enToZhPro)
-        XCTAssertEqual(TranslationMode.resolve(direction: .auto, recognition: .speed, hasMoonshine: true, hasSenseVoice: false), .enToZhPro)
-        XCTAssertNil(TranslationMode.resolve(direction: .zhToEn, recognition: .accuracy, hasMoonshine: false, hasSenseVoice: false))
+    func testResolveFallsBackToInstalledModel() {
+        XCTAssertEqual(
+            ResolvedAsrConfig.resolve(source: .enPro, isBidirectional: false, isRecordOnly: false, hasMoonshine: false, hasSenseVoice: true),
+            ResolvedAsrConfig(backend: .senseVoice, senseVoiceLanguage: "en", fixedSpokenLanguage: .en)
+        )
+        XCTAssertEqual(
+            ResolvedAsrConfig.resolve(source: .ja, isBidirectional: false, isRecordOnly: false, hasMoonshine: true, hasSenseVoice: false),
+            ResolvedAsrConfig(backend: .moonshineEn, senseVoiceLanguage: "", fixedSpokenLanguage: .en)
+        )
+        XCTAssertNil(
+            ResolvedAsrConfig.resolve(source: .auto, isBidirectional: false, isRecordOnly: false, hasMoonshine: false, hasSenseVoice: false)
+        )
     }
 
-    func testModeDirection() {
-        XCTAssertEqual(TranslationMode.enToZhPro.direction, .enToZh)
-        XCTAssertEqual(TranslationMode.enToZhFast.direction, .enToZh)
-        XCTAssertEqual(TranslationMode.zhToEn.direction, .zhToEn)
-        XCTAssertEqual(TranslationMode.autoBidirectional.direction, .auto)
+    func testDetectSpokenLanguageHybridRules() {
+        let autoConfig = ResolvedAsrConfig(backend: .senseVoice, senseVoiceLanguage: "auto", fixedSpokenLanguage: nil)
+        XCTAssertEqual(SherpaAsrEngine.detectSpokenLanguage(config: autoConfig, text: "おはようございます", detectedLang: ""), .ja)
+        XCTAssertEqual(SherpaAsrEngine.detectSpokenLanguage(config: autoConfig, text: "안녕하세요", detectedLang: ""), .ko)
+        XCTAssertEqual(SherpaAsrEngine.detectSpokenLanguage(config: autoConfig, text: "大丈夫", detectedLang: "<|ja|>"), .ja)
+        XCTAssertEqual(SherpaAsrEngine.detectSpokenLanguage(config: autoConfig, text: "我們明天下午三點開會討論", detectedLang: "<|ja|>"), .zh)
+        XCTAssertEqual(SherpaAsrEngine.detectSpokenLanguage(config: autoConfig, text: "Hello world", detectedLang: "<|en|>"), .en)
+        XCTAssertEqual(SherpaAsrEngine.cleanTranscript("..."), "")
+        XCTAssertEqual(SherpaAsrEngine.cleanTranscript("<|ja|> はい。"), "はい。")
     }
 }
 
-/// 提示詞依「譯文」簡繁切換
+/// 5×5 提示詞與殘留文字偵測
 final class PromptTests: XCTestCase {
-    func testSimplifiedPromptAsksForSimplified() {
-        let prompt = LlamaTranslator.buildTranslationPrompt(sourceText: "Hello", direction: .enToZh, script: .hans)
+    func testJapaneseToSimplifiedPromptIsPureSimplified() {
+        let prompt = LlamaTranslator.buildTranslationPrompt(
+            sourceText: "今日はいい天気ですね",
+            sourceLanguage: .ja,
+            targetLanguage: .zhCn
+        )
         XCTAssertTrue(prompt.contains("简体中文"))
+        XCTAssertTrue(prompt.contains("日语"))
         XCTAssertFalse(prompt.contains("繁體"))
-        XCTAssertTrue(prompt.contains("请翻译这句英文：\nHello"))
+        XCTAssertTrue(prompt.contains("今日はいい天気ですね\n/no_think"))
         XCTAssertTrue(prompt.hasSuffix("<|im_start|>assistant\n<think>\n\n</think>\n\n"))
     }
 
-    func testTraditionalPromptAsksForTaiwanTraditional() {
-        let prompt = LlamaTranslator.buildTranslationPrompt(sourceText: "Hello", direction: .enToZh, script: .hant)
+    func testJapaneseToTraditionalPromptForbidsKanaLeakage() {
+        let prompt = LlamaTranslator.buildTranslationPrompt(
+            sourceText: "大丈夫ですか",
+            sourceLanguage: .ja,
+            targetLanguage: .zhTw
+        )
         XCTAssertTrue(prompt.contains("台灣繁體中文"))
+        XCTAssertTrue(prompt.contains("不可殘留任何日文假名"))
         XCTAssertFalse(prompt.contains("简体"))
     }
 
-    func testContextUsesScriptLabelsAndKeepsLastTwoPairs() {
-        let history = [
-            ContextPair(sourceText: "one", translatedText: "一", direction: .enToZh),
-            ContextPair(sourceText: "二", translatedText: "two", direction: .zhToEn),
-            ContextPair(sourceText: "three", translatedText: "三", direction: .enToZh)
-        ]
+    func testEnglishTargetUsesCleanEnglishPrompt() {
         let prompt = LlamaTranslator.buildTranslationPrompt(
-            sourceText: "你好", direction: .zhToEn, script: .hans, recentHistory: history, prefillEmptyThink: false
+            sourceText: "ありがとう",
+            sourceLanguage: .ja,
+            targetLanguage: .en,
+            prefillEmptyThink: false
         )
-        XCTAssertTrue(prompt.contains("前文参考：\n中文：二\n英文：two\n英文：three\n中文：三"))
-        XCTAssertFalse(prompt.contains("one"))
-        XCTAssertTrue(prompt.contains("请翻译这句中文：\n你好"))
+        XCTAssertTrue(prompt.contains("Translate the Japanese speech directly"))
+        XCTAssertTrue(prompt.contains("Translate the following Japanese into natural English:\nありがとう"))
         XCTAssertFalse(prompt.contains("<think>"))
+    }
+
+    func testScriptLeakageDetectionAcrossPairs() {
+        XCTAssertTrue(LlamaTranslator.hasScriptLeakage(output: "好的、ありがとう", sourceLanguage: .ja, targetLanguage: .zhTw, sourceText: "はい、ありがとう"))
+        XCTAssertFalse(LlamaTranslator.hasScriptLeakage(output: "好的，謝謝你", sourceLanguage: .ja, targetLanguage: .zhTw, sourceText: "はい、ありがとう"))
+        XCTAssertTrue(LlamaTranslator.hasScriptLeakage(output: "안녕", sourceLanguage: .ko, targetLanguage: .zhCn, sourceText: "안녕"))
+        XCTAssertTrue(LlamaTranslator.hasScriptLeakage(output: "今天天氣很好", sourceLanguage: .zh, targetLanguage: .en, sourceText: "今天天氣很好"))
+        XCTAssertFalse(LlamaTranslator.hasScriptLeakage(output: "The weather is nice today.", sourceLanguage: .zh, targetLanguage: .en, sourceText: "今天天氣很好"))
+        XCTAssertTrue(LlamaTranslator.hasScriptLeakage(output: "Hello", sourceLanguage: .en, targetLanguage: .ko, sourceText: "Hello"))
+        XCTAssertFalse(LlamaTranslator.hasScriptLeakage(output: "안녕하세요", sourceLanguage: .en, targetLanguage: .ko, sourceText: "Hello"))
     }
 }
 
@@ -187,8 +235,8 @@ final class StringsTests: XCTestCase {
         for child in Mirror(reflecting: s).children {
             if let label = child.label, let value = child.value as? String { out[label] = value }
         }
-        // 含參數的文字逐一列出（Mirror 取出的函式值不能直接呼叫）
         let oneArgument: [String: (String) -> String] = [
+            "statusListeningRecordOnly": s.statusListeningRecordOnly,
             "captionSizeLabel": s.captionSizeLabel, "translationFailed": s.translationFailed,
             "speechModelMissingVad": s.speechModelMissingVad, "speechModelMissingEngine": s.speechModelMissingEngine,
             "micDenied": s.micDenied, "micNeeded": s.micNeeded, "cannotStartListening": s.cannotStartListening,
@@ -198,6 +246,11 @@ final class StringsTests: XCTestCase {
         ]
         for (label, format) in oneArgument { out[label] = format("X") }
         out["statusListening"] = s.statusListening("X", "Y")
+        out["statusListeningBidirectional"] = s.statusListeningBidirectional("X", "Y")
+        out["statusPendingTranslations"] = s.statusPendingTranslations(3)
+        out["exportAllCount"] = s.exportAllCount(5)
+        out["exportSelectedCount"] = s.exportSelectedCount(3)
+        out["selectedProgress"] = s.selectedProgress(2, 5)
         out["filesPath"] = s.filesPath("X", "Y")
         out["translationModelsTooLarge"] = s.translationModelsTooLarge(3, "Y")
         out["notEnoughMemory"] = s.notEnoughMemory("X", "Y", "Z")
@@ -208,7 +261,6 @@ final class StringsTests: XCTestCase {
     }
 
     func testEveryTextIsCovered() {
-        // 新增含參數的文字時，記得加進上面的清單
         XCTAssertEqual(allTexts(.zhHans).count, Mirror(reflecting: Strings.zhHans).children.count)
     }
 
@@ -219,7 +271,6 @@ final class StringsTests: XCTestCase {
     }
 
     func testTraditionalChineseHasNoSimplifiedCharacters() {
-        // OpenCC 會把「只影」當成「隻影」（形單隻影），這句原文正確，略過
         let openCCFalsePositives: Set<String> = ["scriptManualHint"]
         for (label, text) in allTexts(.zhHant) where !openCCFalsePositives.contains(label) {
             XCTAssertEqual(ChineseConverter.shared.convert(text, to: .hant), text, "zhHant.\(label)")
