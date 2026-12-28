@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 麥克風錄音權限（100% 離線運行，故意不申請 INTERNET 權限） -->
+    <!-- 麥克風錄音權限（辨識與翻譯全程本地離線運算） -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 手機內部音訊擷取（Android 10+ AudioPlaybackCapture）與懸浮字幕視窗 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 僅於使用者主動下載離線模型或進行 Google Play 內購時使用網路 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <uses-feature
         android:name="android.hardware.microphone"
@@ -16,14 +24,32 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:largeHeap="true"
+        android:localeConfig="@xml/locales_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.OfflineBilingualSubtitle">
+
+        <!-- Android 12 及以下相容性：自動保存 AppCompatDelegate.setApplicationLocales 設定 -->
+        <service
+            android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+            android:enabled="false"
+            android:exported="false">
+            <meta-data
+                android:name="autoStoreLocales"
+                android:value="true" />
+        </service>
+
+        <!-- 手機內部聲音擷取（MediaProjection）＋ 懸浮雙語字幕前景服務 -->
+        <service
+            android:name=".overlay.MediaProjectionOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="true"
+            android:launchMode="singleTask"
             android:theme="@style/Theme.OfflineBilingualSubtitle">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

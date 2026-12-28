@@ -1,0 +1,244 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">離線即時雙語字幕</string>
+
+    <string name="common_close">關閉</string>
+    <string name="common_cancel">取消</string>
+    <string name="common_retry">重試</string>
+    <string name="common_copy">複製</string>
+    <string name="common_included">支援</string>
+    <string name="common_locked">鎖定</string>
+    <string name="common_unlocked">全部解鎖</string>
+    <string name="common_pro_badge">PRO</string>
+
+    <string name="main_title">離線即時雙語字幕</string>
+    <string name="main_record_only_status">純記錄模式（不耗翻譯算力）</string>
+    <string name="main_llm_loading">LLM 載入中</string>
+    <string name="main_llm_missing">尚未匯入 LLM 模型</string>
+    <string name="main_llm_error">LLM 錯誤</string>
+    <string name="main_preparing">準備中</string>
+    <string name="main_pending_translations">待譯 %1$d 句</string>
+    <string name="main_font_size_btn">字%1$s</string>
+    <string name="main_bidirectional_badge">雙向</string>
+    <string name="main_record_only">純記錄</string>
+    <string name="main_record_only_active">純記錄 ✓</string>
+    <string name="main_selected_count">已選 %1$d / %2$d 句</string>
+    <string name="main_jump_to_latest">回到底部</string>
+    <string name="main_missing_model_suffix">%1$s（缺模型）</string>
+
+    <string name="main_mic_start">開始即時字幕</string>
+    <string name="main_mic_start_record">開始語音純記錄</string>
+    <string name="main_mic_stop">停止收音</string>
+    <string name="main_mic_silent">麥克風無輸入訊號（全靜音）</string>
+    <string name="main_mic_speech_detected">偵測到人聲，辨識中…</string>
+    <string name="main_mic_waiting">收音中（等待說話）</string>
+    <string name="main_mic_sensitivity_prefix">靈敏：%1$s</string>
+    <string name="main_mic_emulator_hint">提示：若在模擬器測試，請確認已啟用主機麥克風輸入。</string>
+    <string name="main_free_countdown">免費 %1$02d:%2$02d</string>
+
+    <string name="main_empty_listening">正在聆聽（%1$s）…</string>
+    <string name="main_empty_record_ready">純記錄模式已就緒</string>
+    <string name="main_empty_ready">離線多語引擎已就緒</string>
+    <string name="main_empty_asr_only">ASR 已就緒（可先用純記錄或下載翻譯模型）</string>
+    <string name="main_empty_initializing">正在初始化本地模型…</string>
+    <string name="main_empty_desc_record">支援中／英／日／韓／粵離線語音轉文字，點擊任意卡片可全屏放大與朗讀。</string>
+    <string name="main_empty_desc_translate">支援中／英／日／韓／粵自由搭配與面對面雙向互譯；點擊字幕卡片可全屏展示給對方看。</string>
+    <string name="main_draft_label">即時語音草稿</string>
+    <string name="main_translating">口譯翻譯中…</string>
+    <string name="main_waiting_llm">等待翻譯模型載入…</string>
+    <string name="main_translation_failed">未能取得翻譯</string>
+    <string name="main_not_translated">尚未翻譯</string>
+    <string name="main_retranslate">重新翻譯</string>
+    <string name="main_import_llm_hint">（請先下載或匯入 GGUF 模型以啟用翻譯）</string>
+
+    <string name="main_banner_asr_loading">第一階段 ASR 準備中</string>
+    <string name="main_banner_llm_loading">第二階段 LLM 翻譯引擎準備中</string>
+    <string name="main_banner_llm_missing_title">尚未載入本地翻譯模型 (.gguf)</string>
+    <string name="main_banner_llm_missing_desc">可前往模型管理頁一鍵下載 Qwen3 模型，或切至「純記錄」模式直接語音轉文字</string>
+    <string name="main_banner_model_manager">模型管理</string>
+
+    <string name="main_snack_no_copy">沒有可複製的內容</string>
+    <string name="main_snack_mic_permission">需要麥克風權限才能進行離線即時字幕辨識</string>
+    <string name="main_snack_exported">已匯出字幕檔 (.%1$s)</string>
+    <string name="main_snack_export_failed">匯出檔案失敗</string>
+    <string name="main_snack_copied_selected">已複製已選取的 %1$d 句內容</string>
+    <string name="main_snack_copied_all">已複製全部逐字稿（共 %1$d 句）</string>
+    <string name="main_snack_copied_single">已複製該句內容</string>
+    <string name="main_snack_no_export">沒有可匯出的內容</string>
+    <string name="main_snack_rescanned">已重新掃描本機模型目錄</string>
+
+    <string name="paywall_title_upgrade">升級 Pro（一次買斷）</string>
+    <string name="paywall_title_active">已解鎖 Pro 完整版</string>
+    <string name="paywall_subtitle">一次買斷永久解鎖，無需訂閱、100%% 離線不收集任何語音資料。</string>
+    <string name="paywall_col_feature">功能項目</string>
+    <string name="paywall_col_free">免費版</string>
+    <string name="paywall_col_pro">Pro</string>
+    <string name="paywall_feat_duration">每日即時字幕時長</string>
+    <string name="paywall_val_5min">10 分鐘/天</string>
+    <string name="paywall_val_unlimited">不限時長</string>
+    <string name="paywall_feat_basic_asr">離線五語辨識與全部模型</string>
+    <string name="paywall_feat_large_models">進階大模型（Hy-MT2 / Qwen3.5）</string>
+    <string name="paywall_feat_export">SRT / TXT 字幕檔匯出</string>
+    <string name="paywall_feat_fullscreen_tts">全屏對話朗讀與手機懸浮字幕</string>
+    <string name="paywall_buy_with_price">一次買斷解鎖 Pro · %1$s</string>
+    <string name="paywall_buy">一次買斷解鎖 Pro</string>
+    <string name="paywall_active_badge">Pro 完整授權已啟用</string>
+    <string name="paywall_restore">恢復購買（Restore Purchases）</string>
+    <string name="paywall_privacy">隱私權政策</string>
+    <string name="paywall_terms">使用條款</string>
+    <string name="paywall_debug_toggle">Debug 測試：模擬 Pro 授權</string>
+    <string name="paywall_free_limit_banner">今日 10 分鐘免費額度已用完（明天 00:00 重置），升級 Pro 一次買斷永久不限時長</string>
+    <string name="paywall_restart_5min">明天自動重置</string>
+    <string name="paywall_upgrade_btn">升級 Pro</string>
+    <string name="paywall_trigger_limit">免費版全功能開放、每日享 10 分鐘額度；升級 Pro 一次買斷永久不限時長。</string>
+    <string name="paywall_trigger_export">匯出 SRT / TXT 字幕檔為 Pro 專屬功能，一次買斷永久解鎖。</string>
+    <string name="paywall_trigger_pro_model">「%1$s」為 Pro 專屬高精準模型，升級一次買斷即可下載使用。</string>
+    <string name="paywall_trigger_pro_local_model">「%1$s」屬於進階大模型，升級 Pro 即可立即切換使用。</string>
+
+    <string name="settings_title">設定與離線模型管理</string>
+    <string name="settings_pro_active_title">Pro 完整版已啟用</string>
+    <string name="settings_pro_active_desc">全功能開放 · 已永久解除每日 10 分鐘時長限制</string>
+    <string name="settings_pro_upgrade_desc">全功能免費體驗（每日 10 分鐘），升級 Pro 永久不限時長</string>
+    <string name="settings_pro_upgrade_desc_price">全功能免費體驗（每日 10 分鐘），升級 Pro 不限時長（%1$s）</string>
+    <string name="settings_app_language">介面語言（App Language）</string>
+    <string name="settings_follow_system">跟隨系統</string>
+    <string name="settings_mic_sensitivity">收音靈敏度：</string>
+    <string name="settings_font_size">字幕字號：</string>
+    <string name="settings_remote_models">雲端離線模型下載</string>
+    <string name="settings_local_models">目前本機翻譯模型（files/llm/*.gguf）：</string>
+    <string name="settings_no_local_models">尚未下載或匯入 .gguf 模型，可於上方一鍵下載 Qwen3-0.6B（免費）或 Qwen3-1.7B（Pro）。</string>
+    <string name="settings_advanced_open">進階設定：手動模型管理 ▴</string>
+    <string name="settings_advanced_closed">進階設定：手動匯入與重新掃描 ▾</string>
+    <string name="settings_ready">已就緒</string>
+    <string name="settings_not_installed">未安裝</string>
+    <string name="settings_manual_import">手動匯入 .gguf</string>
+    <string name="settings_rescan_models">重新掃描模型</string>
+    <string name="settings_open_licenses">關於與開源授權聲明</string>
+    <string name="settings_pro_only_size">%1$d MB · Pro 專屬</string>
+    <string name="settings_tts_guide">系統語音朗讀提示：若日／韓／粵語發音不自然或無法播放，點擊全屏朗讀時可一鍵安裝系統離線語音包。</string>
+
+    <string name="model_download">下載</string>
+    <string name="model_resume">續傳</string>
+    <string name="model_unlock">解鎖</string>
+    <string name="model_verifying">驗證中</string>
+    <string name="model_paused_progress">已暫停（%1$d MB / %2$d MB），點擊續傳</string>
+    <string name="model_size_approx">%1$s · 約 %2$d MB</string>
+
+    <string name="export_title">選擇複製與匯出</string>
+    <string name="export_scope">匯出範圍：</string>
+    <string name="export_all_count">全部 (%1$d 句)</string>
+    <string name="export_selected_count">僅已勾選 (%1$d 句)</string>
+    <string name="export_pick_sentences">手動勾選句子…</string>
+    <string name="export_content">匯出內容：</string>
+    <string name="export_bilingual">雙語完整</string>
+    <string name="export_source_only">僅原文（純記錄）</string>
+    <string name="export_translation_only">僅譯文</string>
+    <string name="export_format">檔案格式：</string>
+    <string name="export_include_timestamps">包含時間戳記（[HH:mm:ss]）</string>
+    <string name="export_file_btn">匯出 .%1$s</string>
+    <string name="export_file_pro_btn">匯出 (PRO)</string>
+
+    <string name="fullscreen_speak">朗讀</string>
+    <string name="fullscreen_stop_speak">停止朗讀</string>
+    <string name="fullscreen_flip">180° 翻轉</string>
+    <string name="fullscreen_missing_tts">系統尚未安裝「%1$s」離線語音包</string>
+    <string name="fullscreen_install_tts">前往安裝系統語音包</string>
+
+    <string name="licenses_title">關於與開源授權</string>
+    <string name="licenses_summary">版本 %1$s · 辨識與翻譯全程於本機離線運算，不收集語音或個人資料。</string>
+
+    <string name="sensitivity_normal">標準</string>
+    <string name="sensitivity_high">高靈敏</string>
+    <string name="sensitivity_ultra">超高</string>
+    <string name="font_compact">小</string>
+    <string name="font_standard">中</string>
+    <string name="font_large">大</string>
+
+    <!-- Live Draft & Stopped-State Source Editing -->
+    <string name="main_draft_recognizing">正在辨識語音…</string>
+    <string name="edit_source_title">編輯辨識原文</string>
+    <string name="edit_source_hint">修正語音辨識誤聽字詞後，可立即重新翻譯。</string>
+    <string name="edit_source_save_only">僅儲存</string>
+    <string name="edit_source_save_retranslate">儲存並重譯</string>
+    <string name="main_snack_edited_saved">已更新原文</string>
+    <string name="main_snack_edited_retranslating">已更新原文並重新翻譯</string>
+
+    <!-- Offline TTS Shortcut -->
+    <string name="fullscreen_download_offline_tts">下載離線語音包</string>
+
+    <!-- Localized Language Options -->
+    <string name="lang_picker_source_cd">選擇來源語言</string>
+    <string name="lang_picker_target_cd">選擇目標語言</string>
+    <string name="lang_code_en">EN</string>
+    <string name="lang_code_zh">中</string>
+    <string name="lang_code_ja">日</string>
+    <string name="lang_code_ko">韓</string>
+    <string name="lang_code_yue">粵</string>
+
+    <string name="src_lang_auto">多語自動</string>
+    <string name="src_lang_en_pro">英文 專業</string>
+    <string name="src_lang_en_fast">英文 極速</string>
+    <string name="src_lang_zh">中文</string>
+    <string name="src_lang_ja">日文</string>
+    <string name="src_lang_ko">韓文</string>
+    <string name="src_lang_yue">粵語</string>
+
+    <string name="src_desc_auto">SenseVoice-Small 自動偵測中／英／日／韓／粵</string>
+    <string name="src_desc_en_pro">Moonshine-Medium-EN 高精度英文辨識</string>
+    <string name="src_desc_en_fast">SenseVoice-Small 鎖定英文極速辨識</string>
+    <string name="src_desc_zh">SenseVoice-Small 中文（含中英夾雜）</string>
+    <string name="src_desc_ja">SenseVoice-Small 日文辨識</string>
+    <string name="src_desc_ko">SenseVoice-Small 韓文辨識</string>
+    <string name="src_desc_yue">SenseVoice-Small 粵語辨識</string>
+
+    <string name="tgt_lang_none">不翻譯（純記錄）</string>
+    <string name="tgt_lang_zh_tw">繁體中文</string>
+    <string name="tgt_lang_zh_cn">簡體中文</string>
+    <string name="tgt_lang_en">英文</string>
+    <string name="tgt_lang_ja">日文</string>
+    <string name="tgt_lang_ko">韓文</string>
+
+    <string name="tgt_code_none">純記錄</string>
+    <string name="tgt_code_zh_tw">繁中</string>
+    <string name="tgt_code_zh_cn">簡中</string>
+    <string name="tgt_code_en">EN</string>
+    <string name="tgt_code_ja">日文</string>
+    <string name="tgt_code_ko">韓文</string>
+
+    <string name="mode_summary_record_only">%1$s · 純記錄（不翻譯）</string>
+    <string name="mode_summary_bidirectional">%1$s ↔ %2$s（雙向互譯）</string>
+
+    <!-- Model Catalog Localized Summaries -->
+    <string name="catalog_summary_sensevoice">中／英／日／韓／粵五語高速辨識</string>
+    <string name="catalog_summary_qwen3_06b">超輕量極速離線翻譯模型（免費，體積最小）</string>
+    <string name="catalog_summary_qwen35_08b">空間與五語平衡推薦模型（免費，串流斷句更穩）</string>
+    <string name="catalog_summary_hymt2_q3km">1GB 內專業五語翻譯天花板（Pro 專屬）</string>
+    <string name="catalog_summary_tts_supertonic3">離線四語語音包（中／英／日／韓一包搞定，解決系統缺語音）</string>
+    <string name="catalog_summary_tts_zh">超輕量中文離線語音包（專為日／韓／英文裝置補齊中文朗讀）</string>
+    <string name="catalog_summary_tts_ko">韓文離線語音包（缺少系統韓文語音時自動使用）</string>
+    <!-- Internal Audio & Floating Subtitle Overlay -->
+    <string name="audio_mode_mic">外部麥克風</string>
+    <string name="audio_mode_internal">手機聲音（懸浮）</string>
+    <string name="audio_mode_internal_hint">擷取 YouTube／影片等手機內音，啟動後退至背景僅顯示懸浮雙語字幕（DRM 保護 App 依系統規定靜音）</string>
+    <string name="overlay_start_btn">開始手機內錄懸浮字幕</string>
+    <string name="overlay_stop_btn">停止內錄與懸浮字幕</string>
+    <string name="overlay_active_badge">懸浮內錄中</string>
+    <string name="overlay_badge_default">手機內錄字幕</string>
+    <string name="overlay_btn_bilingual">雙語</string>
+    <string name="overlay_btn_trans_only">僅譯</string>
+    <string name="overlay_waiting_audio">等待手機播放聲音…（點文字可隱藏工具列，長按拖曳位置）</string>
+    <string name="overlay_listening_live">聆聽語音中…</string>
+    <string name="overlay_notif_channel">手機內部音訊懸浮字幕</string>
+    <string name="overlay_notif_title">離線即時懸浮字幕運作中</string>
+    <string name="overlay_notif_text">正在擷取手機內部聲音並離線翻譯</string>
+    <string name="overlay_notif_text_locked">懸浮字幕已鎖定防誤觸，點此可解鎖或停止</string>
+    <string name="overlay_notif_lock">鎖定防誤觸</string>
+    <string name="overlay_notif_unlock">解鎖懸浮窗</string>
+    <string name="overlay_notif_stop">停止字幕</string>
+    <string name="overlay_snack_need_android10">手機內部音訊擷取需要 Android 10 以上系統</string>
+    <string name="overlay_snack_grant_overlay">請開啟「顯示在其他應用程式上層」權限以顯示懸浮字幕</string>
+    <string name="overlay_snack_need_permission">尚未授與懸浮視窗權限，無法顯示懸浮字幕</string>
+    <string name="overlay_snack_capture_canceled">已取消手機內部聲音擷取授權</string>
+    <string name="overlay_error_permission_denied">未取得系統音訊擷取授權</string>
+    <string name="overlay_error_start_failed">無法啟動手機內部音訊擷取服務</string>
+</resources>

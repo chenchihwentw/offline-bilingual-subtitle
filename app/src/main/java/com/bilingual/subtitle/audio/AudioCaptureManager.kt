@@ -1,10 +1,15 @@
 package com.bilingual.subtitle.audio
 
 import android.annotation.SuppressLint
+import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.projection.MediaProjection
+import android.os.Build
 import android.util.Log
+import androidx.annotation.RequiresApi
 import com.bilingual.subtitle.model.MicSensitivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -19,12 +24,21 @@ import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
- * 實際成功啟用的麥克風音源類型（供 UI 顯示目前收音狀態）
+ * 音訊來源模式：外部麥克風（現場對話） vs 手機內部聲音（看影片／聽 Podcast，自動開啟懸浮字幕）
+ */
+enum class AudioInputMode {
+    MICROPHONE,
+    INTERNAL_AUDIO
+}
+
+/**
+ * 實際成功啟用的音源類型（供 UI 顯示目前收音狀態）
  */
 enum class ActiveAudioSource(val label: String) {
     UNPROCESSED("UNPROCESSED"),
     VOICE_RECOGNITION("VOICE_RECOGNITION"),
-    MIC("MIC")
+    MIC("MIC"),
+    INTERNAL_AUDIO("INTERNAL")
 }
 
 /**
@@ -205,6 +219,105 @@ class AudioCaptureManager {
             activeRecorder?.let { releaseRecorder(it) }
             onMeterUpdated(AudioMeterState())
             Log.i(TAG, "AudioRecord session ended (lastSource=${activeSource?.name})")
+        }
+    }.flowOn(Dispatchers.IO)
+
+    /**
+     * Android 10+ (API 29+) 手機內部音訊即時擷取（AudioPlaybackCapture）：
+     * - 直接抓取系統媒體音訊（YouTube、瀏覽器影片、Podcast、線上課程、遊戲等），不經麥克風且戴耳機也可用
+     * - 數位內錄訊號本身電平充足，使用 1.15x 輕微正規化＋tanh 軟限幅，避免過載失真
+     * - 受 DRM 保護（如 Netflix / Disney+ / Spotify）或系統通話 App 會依 Android 規範回傳靜音
+     */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    @SuppressLint("MissingPermission")
+    fun captureInternalAudioFlow(
+        mediaProjection: MediaProjection,
+        onAudioSourceSelected: (ActiveAudioSource) -> Unit = {},
+        onMeterUpdated: (AudioMeterState) -> Unit = {}
+    ): Flow<FloatArray> = flow {
+        val minBufBytes = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
+        check(minBufBytes != AudioRecord.ERROR && minBufBytes != AudioRecord.ERROR_BAD_VALUE) {
+            "裝置不支援 16kHz MONO PCM_16BIT 內部音訊擷取"
+        }
+
+        val bufferSizeBytes = max(minBufBytes * 4, SAMPLE_RATE * 2 / 2)
+        val captureConfig = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
+            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .build()
+
+        val audioFormat = AudioFormat.Builder()
+            .setEncoding(AUDIO_FORMAT)
+            .setSampleRate(SAMPLE_RATE)
+            .setChannelMask(CHANNEL_CONFIG)
+            .build()
+
+        val recorder = AudioRecord.Builder()
+            .setAudioFormat(audioFormat)
+            .setBufferSizeInBytes(bufferSizeBytes)
+            .setAudioPlaybackCaptureConfig(captureConfig)
+            .build()
+
+        check(recorder.state == AudioRecord.STATE_INITIALIZED) {
+            "無法初始化手機內部音訊擷取（AudioPlaybackCapture）"
+        }
+
+        val shortBuffer = ShortArray(CHUNK_SAMPLES)
+        onAudioSourceSelected(ActiveAudioSource.INTERNAL_AUDIO)
+
+        try {
+            recorder.startRecording()
+            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                "無法啟動手機內部音訊擷取"
+            }
+            Log.i(TAG, "Internal audio capture started (16kHz MONO, bufferBytes=$bufferSizeBytes)")
+
+            var chunkCounter = 0
+            while (currentCoroutineContext().isActive) {
+                val readCount = recorder.read(
+                    shortBuffer,
+                    0,
+                    shortBuffer.size,
+                    AudioRecord.READ_BLOCKING
+                )
+                if (readCount == 0) continue
+                if (readCount < 0) {
+                    Log.w(TAG, "Internal AudioRecord.read returned error code: $readCount")
+                    break
+                }
+
+                val floatChunk = FloatArray(readCount)
+                var sumSq = 0.0
+                for (i in 0 until readCount) {
+                    val raw = shortBuffer[i] * PCM16_SCALE
+                    val sample = softLimit(raw * 1.15f)
+                    floatChunk[i] = sample
+                    sumSq += sample * sample
+                }
+
+                val rms = sqrt(sumSq / readCount).toFloat()
+                val db = if (rms > 1e-6f) (20.0 * log10(rms.toDouble())).toFloat() else -60f
+                val normalizedLevel = ((db + 60f) / 54f).coerceIn(0f, 1f)
+
+                chunkCounter++
+                if (chunkCounter % 48 == 0) {
+                    Log.d(TAG, "InternalAudio rms=${"%.5f".format(rms)} db=${"%.1f".format(db)}")
+                }
+
+                onMeterUpdated(
+                    AudioMeterState(
+                        level = normalizedLevel,
+                        db = db,
+                        isDeadSilent = false
+                    )
+                )
+                emit(floatChunk)
+            }
+        } finally {
+            releaseRecorder(recorder)
+            onMeterUpdated(AudioMeterState())
+            Log.i(TAG, "Internal audio capture session ended")
         }
     }.flowOn(Dispatchers.IO)
 

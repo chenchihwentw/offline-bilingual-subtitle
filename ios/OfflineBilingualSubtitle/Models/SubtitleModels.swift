@@ -273,6 +273,13 @@ enum MicSensitivity: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
+enum AudioInputMode: String, CaseIterable, Identifiable, Hashable {
+    case microphone
+    case internalAudio
+
+    var id: String { rawValue }
+}
+
 enum ExportContentOption: String, CaseIterable, Identifiable {
     case bilingual
     case sourceOnly
@@ -299,7 +306,7 @@ struct ContextPair: Hashable {
 /// 一句字幕／純記錄。`*Raw` 是辨識／翻譯的原始輸出；`source`、`translation` 是依用字設定轉好簡繁、直接顯示的文字
 struct SubtitleEntry: Identifiable, Equatable {
     let id: Int64
-    let sourceRaw: String
+    var sourceRaw: String
     var translationRaw: String = ""
     var source: String
     var translation: String = ""

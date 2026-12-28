@@ -103,11 +103,18 @@ dependencies {
     // 請從 https://github.com/k2-fsa/sherpa-onnx/releases 下載 sherpa-onnx-v*.aar 並放入 app/libs/
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
 
-    // AndroidX Core & Lifecycle
+    // AndroidX Core, AppCompat (per-app locale) & Lifecycle
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.appcompat)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
+
+    // Google Play Billing (一次買斷 Pro Non-Consumable IAP)
+    implementation(libs.google.play.billing)
+
+    // 離線語音包 .tar.bz2 解壓（Sherpa-ONNX TTS 模型）
+    implementation("org.apache.commons:commons-compress:1.27.1")
 
     // Coroutines（雙協程管線：Dispatchers.IO + 單執行緒 LLM 佇列）
     implementation(libs.kotlinx.coroutines.android)
@@ -121,4 +128,6 @@ dependencies {
     implementation(libs.androidx.material.icons.extended)
 
     debugImplementation(libs.androidx.ui.tooling)
+
+    testImplementation("junit:junit:4.13.2")
 }

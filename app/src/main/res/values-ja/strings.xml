@@ -1,0 +1,244 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">オフライン二言語字幕</string>
+
+    <string name="common_close">閉じる</string>
+    <string name="common_cancel">キャンセル</string>
+    <string name="common_retry">再試行</string>
+    <string name="common_copy">コピー</string>
+    <string name="common_included">対応</string>
+    <string name="common_locked">ロック中</string>
+    <string name="common_unlocked">解放済み</string>
+    <string name="common_pro_badge">PRO</string>
+
+    <string name="main_title">オフライン二言語字幕</string>
+    <string name="main_record_only_status">文字起こし専用（翻訳オフ）</string>
+    <string name="main_llm_loading">LLM 読込中</string>
+    <string name="main_llm_missing">翻訳モデル未設定</string>
+    <string name="main_llm_error">LLM エラー</string>
+    <string name="main_preparing">準備中</string>
+    <string name="main_pending_translations">翻訳待ち %1$d 件</string>
+    <string name="main_font_size_btn">文字%1$s</string>
+    <string name="main_bidirectional_badge">双方向</string>
+    <string name="main_record_only">記録のみ</string>
+    <string name="main_record_only_active">記録のみ ✓</string>
+    <string name="main_selected_count">%1$d / %2$d 件を選択</string>
+    <string name="main_jump_to_latest">最新へ</string>
+    <string name="main_missing_model_suffix">%1$s（未導入）</string>
+
+    <string name="main_mic_start">字幕を開始</string>
+    <string name="main_mic_start_record">文字起こし開始</string>
+    <string name="main_mic_stop">停止</string>
+    <string name="main_mic_silent">マイク入力なし（無音）</string>
+    <string name="main_mic_speech_detected">音声を検出、認識中…</string>
+    <string name="main_mic_waiting">待機中…</string>
+    <string name="main_mic_sensitivity_prefix">感度：%1$s</string>
+    <string name="main_mic_emulator_hint">ヒント：エミュレータではホストのマイク入力を有効にしてください。</string>
+    <string name="main_free_countdown">無料 %1$02d:%2$02d</string>
+
+    <string name="main_empty_listening">聞き取り中（%1$s）…</string>
+    <string name="main_empty_record_ready">文字起こし準備完了</string>
+    <string name="main_empty_ready">オフライン準備完了</string>
+    <string name="main_empty_asr_only">音声認識準備完了（記録のみ／翻訳モデルを取得）</string>
+    <string name="main_empty_initializing">ローカルモデルを初期化中…</string>
+    <string name="main_empty_desc_record">日／英／中／韓／広東語のオフライン文字起こし。カードをタップで全画面拡大＆読み上げ。</string>
+    <string name="main_empty_desc_translate">5言語のオフライン翻訳と対面双方向通訳に対応。カードをタップして相手に全画面表示できます。</string>
+    <string name="main_draft_label">リアルタイム下書き</string>
+    <string name="main_translating">翻訳中…</string>
+    <string name="main_waiting_llm">翻訳モデル待機中…</string>
+    <string name="main_translation_failed">翻訳できませんでした</string>
+    <string name="main_not_translated">未翻訳</string>
+    <string name="main_retranslate">再翻訳</string>
+    <string name="main_import_llm_hint">（翻訳するには GGUF モデルをダウンロードまたは読み込んでください）</string>
+
+    <string name="main_banner_asr_loading">音声認識エンジン準備中</string>
+    <string name="main_banner_llm_loading">翻訳エンジン準備中</string>
+    <string name="main_banner_llm_missing_title">翻訳モデル (.gguf) が未導入です</string>
+    <string name="main_banner_llm_missing_desc">モデル管理から Qwen3 をダウンロードするか、「記録のみ」モードをご利用ください。</string>
+    <string name="main_banner_model_manager">モデル管理</string>
+
+    <string name="main_snack_no_copy">コピーできる内容がありません</string>
+    <string name="main_snack_mic_permission">ライブ字幕にはマイク権限が必要です</string>
+    <string name="main_snack_exported">字幕ファイルを書き出しました (.%1$s)</string>
+    <string name="main_snack_export_failed">書き出しに失敗しました</string>
+    <string name="main_snack_copied_selected">選択した %1$d 件をコピーしました</string>
+    <string name="main_snack_copied_all">全 %1$d 件の記録をコピーしました</string>
+    <string name="main_snack_copied_single">この文をコピーしました</string>
+    <string name="main_snack_no_export">書き出す内容がありません</string>
+    <string name="main_snack_rescanned">ローカルモデルを再スキャンしました</string>
+
+    <string name="paywall_title_upgrade">Pro へアップグレード（買い切り）</string>
+    <string name="paywall_title_active">Pro 解放済み</string>
+    <string name="paywall_subtitle">買い切りで永久解放。サブスク不要・完全オフラインでプライバシー保護。</string>
+    <string name="paywall_col_feature">機能</string>
+    <string name="paywall_col_free">無料版</string>
+    <string name="paywall_col_pro">Pro</string>
+    <string name="paywall_feat_duration">1日のライブ字幕利用時間</string>
+    <string name="paywall_val_5min">10分/日</string>
+    <string name="paywall_val_unlimited">無制限</string>
+    <string name="paywall_feat_basic_asr">5言語音声認識＆全モデル</string>
+    <string name="paywall_feat_large_models">高精度モデル（Hy-MT2 / Qwen3.5）</string>
+    <string name="paywall_feat_export">SRT / TXT 字幕書き出し</string>
+    <string name="paywall_feat_fullscreen_tts">全画面読み上げ＆フローティング字幕</string>
+    <string name="paywall_buy_with_price">買い切りで Pro を解放 · %1$s</string>
+    <string name="paywall_buy">買い切りで Pro を解放</string>
+    <string name="paywall_active_badge">Pro ライセンス有効</string>
+    <string name="paywall_restore">購入を復元</string>
+    <string name="paywall_privacy">プライバシーポリシー</string>
+    <string name="paywall_terms">利用規約</string>
+    <string name="paywall_debug_toggle">Debug：Pro 状態をシミュレート</string>
+    <string name="paywall_free_limit_banner">本日の無料枠（10分）を使い切りました（翌日 0:00 リセット）。買い切り Pro で無制限に解放できます。</string>
+    <string name="paywall_restart_5min">翌日自動リセット</string>
+    <string name="paywall_upgrade_btn">Pro にアップグレード</string>
+    <string name="paywall_trigger_limit">全機能を毎日10分無料で利用可能。買い切り Pro で時間制限を永久解除できます。</string>
+    <string name="paywall_trigger_export">SRT / TXT ファイル書き出しは Pro 専用機能です。</string>
+    <string name="paywall_trigger_pro_model">「%1$s」は Pro 専用モデルです。買い切り Pro でダウンロードできます。</string>
+    <string name="paywall_trigger_pro_local_model">「%1$s」は Pro 専用の上位モデルです。</string>
+
+    <string name="settings_title">設定・モデル管理</string>
+    <string name="settings_pro_active_title">Pro フル機能有効</string>
+    <string name="settings_pro_active_desc">全機能開放 · 1日10分の制限を永久解除済み</string>
+    <string name="settings_pro_upgrade_desc">全機能毎日10分無料 · Pro で利用時間を無制限に解放</string>
+    <string name="settings_pro_upgrade_desc_price">全機能毎日10分無料 · Pro で無制限に解放（%1$s）</string>
+    <string name="settings_app_language">表示言語（App Language）</string>
+    <string name="settings_follow_system">システムに従う</string>
+    <string name="settings_mic_sensitivity">マイク感度：</string>
+    <string name="settings_font_size">字幕サイズ：</string>
+    <string name="settings_remote_models">オフラインモデルのダウンロード</string>
+    <string name="settings_local_models">導入済み翻訳モデル (files/llm/*.gguf)：</string>
+    <string name="settings_no_local_models">.gguf モデルが未導入です。上から Qwen3-0.6B（無料）または Qwen3-1.7B（Pro）を取得できます。</string>
+    <string name="settings_advanced_open">詳細設定：手動モデル管理 ▴</string>
+    <string name="settings_advanced_closed">詳細設定：手動読み込み・再スキャン ▾</string>
+    <string name="settings_ready">準備完了</string>
+    <string name="settings_not_installed">未導入</string>
+    <string name="settings_manual_import">.gguf を読み込む</string>
+    <string name="settings_rescan_models">モデルを再スキャン</string>
+    <string name="settings_open_licenses">アプリ情報・オープンソースライセンス</string>
+    <string name="settings_pro_only_size">%1$d MB · Pro 専用</string>
+    <string name="settings_tts_guide">音声読み上げのヒント：言語の音声データが未インストールの場合、全画面の読み上げ画面からシステム音声データを導入できます。</string>
+
+    <string name="model_download">取得</string>
+    <string name="model_resume">再開</string>
+    <string name="model_unlock">解放</string>
+    <string name="model_verifying">検証中</string>
+    <string name="model_paused_progress">一時停止（%1$d MB / %2$d MB）・タップで再開</string>
+    <string name="model_size_approx">%1$s · 約 %2$d MB</string>
+
+    <string name="export_title">コピーと書き出し</string>
+    <string name="export_scope">対象範囲：</string>
+    <string name="export_all_count">すべて (%1$d 件)</string>
+    <string name="export_selected_count">選択のみ (%1$d 件)</string>
+    <string name="export_pick_sentences">文を選択…</string>
+    <string name="export_content">出力内容：</string>
+    <string name="export_bilingual">二言語（原文＋訳文）</string>
+    <string name="export_source_only">原文のみ</string>
+    <string name="export_translation_only">訳文のみ</string>
+    <string name="export_format">ファイル形式：</string>
+    <string name="export_include_timestamps">時刻を含める（[HH:mm:ss]）</string>
+    <string name="export_file_btn">.%1$s 書き出し</string>
+    <string name="export_file_pro_btn">書き出し (PRO)</string>
+
+    <string name="fullscreen_speak">読み上げ</string>
+    <string name="fullscreen_stop_speak">停止</string>
+    <string name="fullscreen_flip">180° 回転</string>
+    <string name="fullscreen_missing_tts">「%1$s」のシステム音声データが見つかりません</string>
+    <string name="fullscreen_install_tts">システム音声データを導入</string>
+
+    <string name="licenses_title">アプリ情報・ライセンス</string>
+    <string name="licenses_summary">バージョン %1$s · 認識・翻訳はすべて端末内で完結し、音声データを収集しません。</string>
+
+    <string name="sensitivity_normal">標準</string>
+    <string name="sensitivity_high">高感度</string>
+    <string name="sensitivity_ultra">超高</string>
+    <string name="font_compact">小</string>
+    <string name="font_standard">中</string>
+    <string name="font_large">大</string>
+
+    <!-- Live Draft & Stopped-State Source Editing -->
+    <string name="main_draft_recognizing">音声を認識中…</string>
+    <string name="edit_source_title">認識テキストを編集</string>
+    <string name="edit_source_hint">誤認識された単語を修正して再翻訳できます。</string>
+    <string name="edit_source_save_only">保存</string>
+    <string name="edit_source_save_retranslate">保存して再翻訳</string>
+    <string name="main_snack_edited_saved">原文を更新しました</string>
+    <string name="main_snack_edited_retranslating">原文を更新して再翻訳中</string>
+
+    <!-- Offline TTS Shortcut -->
+    <string name="fullscreen_download_offline_tts">オフライン音声パックを入手</string>
+
+    <!-- Localized Language Options -->
+    <string name="lang_picker_source_cd">音声言語を選択</string>
+    <string name="lang_picker_target_cd">翻訳先言語を選択</string>
+    <string name="lang_code_en">英</string>
+    <string name="lang_code_zh">中</string>
+    <string name="lang_code_ja">日</string>
+    <string name="lang_code_ko">韓</string>
+    <string name="lang_code_yue">広東</string>
+
+    <string name="src_lang_auto">多言語自動</string>
+    <string name="src_lang_en_pro">英語（高精度）</string>
+    <string name="src_lang_en_fast">英語（高速）</string>
+    <string name="src_lang_zh">中国語</string>
+    <string name="src_lang_ja">日本語</string>
+    <string name="src_lang_ko">韓国語</string>
+    <string name="src_lang_yue">広東語</string>
+
+    <string name="src_desc_auto">SenseVoice-Small で中／英／日／韓／広東語を自動判定</string>
+    <string name="src_desc_en_pro">Moonshine-Medium-EN 高精度英語音声認識</string>
+    <string name="src_desc_en_fast">SenseVoice-Small 高速英語音声認識</string>
+    <string name="src_desc_zh">SenseVoice-Small 中国語認識（英中混在対応）</string>
+    <string name="src_desc_ja">SenseVoice-Small 日本語認識</string>
+    <string name="src_desc_ko">SenseVoice-Small 韓国語認識</string>
+    <string name="src_desc_yue">SenseVoice-Small 広東語認識</string>
+
+    <string name="tgt_lang_none">翻訳しない（文字起こし）</string>
+    <string name="tgt_lang_zh_tw">中国語（繁体字）</string>
+    <string name="tgt_lang_zh_cn">中国語（簡体字）</string>
+    <string name="tgt_lang_en">英語</string>
+    <string name="tgt_lang_ja">日本語</string>
+    <string name="tgt_lang_ko">韓国語</string>
+
+    <string name="tgt_code_none">記録のみ</string>
+    <string name="tgt_code_zh_tw">繁体中</string>
+    <string name="tgt_code_zh_cn">簡体中</string>
+    <string name="tgt_code_en">英語</string>
+    <string name="tgt_code_ja">日本語</string>
+    <string name="tgt_code_ko">韓国語</string>
+
+    <string name="mode_summary_record_only">%1$s · 記録のみ（翻訳なし）</string>
+    <string name="mode_summary_bidirectional">%1$s ↔ %2$s（双方向通訳）</string>
+
+    <!-- Model Catalog Localized Summaries -->
+    <string name="catalog_summary_sensevoice">中／英／日／韓／広東語の高速音声認識</string>
+    <string name="catalog_summary_qwen3_06b">超軽量・高速オフライン翻訳モデル（無料）</string>
+    <string name="catalog_summary_qwen35_08b">容量と精度のバランス重視翻訳モデル（無料・推奨）</string>
+    <string name="catalog_summary_hymt2_q3km">1GB未満の最高精度5言語翻訳モデル（Pro専用）</string>
+    <string name="catalog_summary_tts_supertonic3">4言語オフライン音声パック（中／英／日／韓対応）</string>
+    <string name="catalog_summary_tts_zh">超軽量・中国語オフライン音声パック（中国語TTS未搭載端末向け）</string>
+    <string name="catalog_summary_tts_ko">韓国語オフライン音声パック（韓国語TTS未搭載端末向け）</string>
+    <!-- Internal Audio & Floating Subtitle Overlay -->
+    <string name="audio_mode_mic">外部マイク</string>
+    <string name="audio_mode_internal">端末音声（フローティング）</string>
+    <string name="audio_mode_internal_hint">YouTubeや動画の内部音声を直接取得し、他アプリ上に字幕のみ表示します（DRM保護アプリは無音）</string>
+    <string name="overlay_start_btn">フローティング字幕を開始</string>
+    <string name="overlay_stop_btn">フローティング字幕を停止</string>
+    <string name="overlay_active_badge">内部音声取得中</string>
+    <string name="overlay_badge_default">端末音声字幕</string>
+    <string name="overlay_btn_bilingual">二言語</string>
+    <string name="overlay_btn_trans_only">訳のみ</string>
+    <string name="overlay_waiting_audio">端末の音声再生を待機中…（タップでバー非表示、ドラッグで移動）</string>
+    <string name="overlay_listening_live">音声を認識中…</string>
+    <string name="overlay_notif_channel">端末音声フローティング字幕</string>
+    <string name="overlay_notif_title">オフライン字幕オーバーレイ実行中</string>
+    <string name="overlay_notif_text">端末の内部音声をオフライン翻訳中</string>
+    <string name="overlay_notif_text_locked">誤操作ロック中・ここから解除または停止できます</string>
+    <string name="overlay_notif_lock">タッチロック</string>
+    <string name="overlay_notif_unlock">ロック解除</string>
+    <string name="overlay_notif_stop">停止</string>
+    <string name="overlay_snack_need_android10">内部音声の取得には Android 10 以降が必要です</string>
+    <string name="overlay_snack_grant_overlay">フローティング字幕を表示するため「他のアプリの上に重ねて表示」を許可してください</string>
+    <string name="overlay_snack_need_permission">オーバーレイ権限がないため字幕を表示できません</string>
+    <string name="overlay_snack_capture_canceled">端末音声の取得がキャンセルされました</string>
+    <string name="overlay_error_permission_denied">システム音声取得の許可が得られませんでした</string>
+    <string name="overlay_error_start_failed">内部音声取得サービスを開始できませんでした</string>
+</resources>

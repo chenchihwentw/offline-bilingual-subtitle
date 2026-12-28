@@ -1,11 +1,13 @@
 import Foundation
 import SwiftUI
 
-/// App 介面語言（只支援這三種；其他系統語言一律用英文）
+/// App 介面語言（支援繁中、簡中、英、日、韓；其他系統語言預設回退繁體中文）
 enum UILanguage: String, CaseIterable, Identifiable {
-    case zhHans = "zh-Hans"
     case zhHant = "zh-Hant"
+    case zhHans = "zh-Hans"
     case en = "en"
+    case ja = "ja"
+    case ko = "ko"
 
     var id: String { rawValue }
     var locale: Locale { Locale(identifier: rawValue) }
@@ -13,9 +15,11 @@ enum UILanguage: String, CaseIterable, Identifiable {
     /// 語言選單裡各語言用自己的寫法（iOS／Android 慣例：切到看不懂的語言時也找得回來）
     var endonym: String {
         switch self {
-        case .zhHans: return "简体中文"
         case .zhHant: return "繁體中文"
+        case .zhHans: return "简体中文"
         case .en: return "English"
+        case .ja: return "日本語"
+        case .ko: return "한국어"
         }
     }
 }
@@ -23,18 +27,22 @@ enum UILanguage: String, CaseIterable, Identifiable {
 /// 介面語言設定：預設跟隨系統，也可在 App 內自選
 enum UILanguagePreference: String, CaseIterable, Identifiable {
     case system
-    case zhHans = "zh-Hans"
     case zhHant = "zh-Hant"
+    case zhHans = "zh-Hans"
     case en
+    case ja
+    case ko
 
     var id: String { rawValue }
 
     var fixedLanguage: UILanguage? {
         switch self {
         case .system: return nil
-        case .zhHans: return .zhHans
         case .zhHant: return .zhHant
+        case .zhHans: return .zhHans
         case .en: return .en
+        case .ja: return .ja
+        case .ko: return .ko
         }
     }
 }
@@ -109,36 +117,54 @@ enum CaptionSize: String, CaseIterable, Identifiable {
 
 /// 語言規則（純函式，方便單元測試）
 enum LanguageResolver {
-    /// 語言代碼 → 介面語言：繁體（Hant，或台灣／香港／澳門地區，或粵語）→ 繁中；其他中文 → 簡中；其餘一律英文
+    /// 語言代碼 → 介面語言：繁中 / 簡中 / 英文 / 日文 / 韓文，其餘預設回退繁體中文
     static func uiLanguage(forIdentifier identifier: String) -> UILanguage {
         let parts = identifier.lowercased().replacingOccurrences(of: "_", with: "-")
             .split(separator: "-").map(String.init)
-        guard let language = parts.first, language == "zh" || language == "yue" else { return .en }
-        if parts.contains("hant") { return .zhHant }
-        if parts.contains("hans") { return .zhHans }
-        if language == "yue" { return .zhHant }
-        if parts.contains(where: { ["tw", "hk", "mo"].contains($0) }) { return .zhHant }
-        return .zhHans
+        guard let language = parts.first else { return .zhHant }
+        switch language {
+        case "zh", "yue":
+            if parts.contains("hant") { return .zhHant }
+            if parts.contains("hans") { return .zhHans }
+            if language == "yue" { return .zhHant }
+            if parts.contains(where: { ["tw", "hk", "mo"].contains($0) }) { return .zhHant }
+            return .zhHans
+        case "en":
+            return .en
+        case "ja":
+            return .ja
+        case "ko":
+            return .ko
+        default:
+            return .zhHant
+        }
     }
 
-    /// 跟隨系統時的介面語言：用 iOS 為本 App 選定的在地化（已考慮「設定 → App → 語言」與系統偏好語言順序）。
-    /// iOS 對應不到（例如粵語 yue-Hant）會退回英文，此時改看手機第一語言是不是中文。
+    /// 跟隨系統時的介面語言：先看手機第一偏好語言，若屬 5 種支援語系則直接使用，否則參照 Bundle 本地化並回退繁中
     static func systemUILanguage(
         preferredLocalizations: [String] = Bundle.main.preferredLocalizations,
         preferredLanguages: [String] = Locale.preferredLanguages
     ) -> UILanguage {
-        let chosen = uiLanguage(forIdentifier: preferredLocalizations.first ?? "en")
-        guard chosen == .en, let first = preferredLanguages.first else { return chosen }
-        return uiLanguage(forIdentifier: first)
+        if let first = preferredLanguages.first {
+            let parts = first.lowercased().replacingOccurrences(of: "_", with: "-")
+                .split(separator: "-").map(String.init)
+            if let lang = parts.first, ["zh", "yue", "en", "ja", "ko"].contains(lang) {
+                return uiLanguage(forIdentifier: first)
+            }
+        }
+        return uiLanguage(forIdentifier: preferredLocalizations.first ?? "zh-Hant")
     }
 
     /// 手機偏好語言清單裡第一個中文的寫法；清單裡沒有中文則為 nil
     static func systemChineseScript(preferredLanguages: [String] = Locale.preferredLanguages) -> ChineseScript? {
         for identifier in preferredLanguages {
+            let parts = identifier.lowercased().replacingOccurrences(of: "_", with: "-")
+                .split(separator: "-").map(String.init)
+            guard let lang = parts.first, lang == "zh" || lang == "yue" else { continue }
             switch uiLanguage(forIdentifier: identifier) {
             case .zhHans: return .hans
             case .zhHant: return .hant
-            case .en: continue
+            default: continue
             }
         }
         return nil
@@ -148,7 +174,7 @@ enum LanguageResolver {
         preference.fixedLanguage ?? system
     }
 
-    /// 「譯文：自動」：中文介面跟介面；英文介面看手機語言清單裡的中文；都沒有中文就用簡體
+    /// 「譯文：自動」：中文介面跟介面；非中文介面看手機語言清單裡的中文；都沒有中文就用繁體
     static func chineseScript(
         preference: ChineseScriptPreference,
         uiLanguage: UILanguage,
@@ -161,7 +187,7 @@ enum LanguageResolver {
             switch uiLanguage {
             case .zhHans: return .hans
             case .zhHant: return .hant
-            case .en: return systemChinese ?? .hans
+            case .en, .ja, .ko: return systemChinese ?? .hant
             }
         }
     }
@@ -172,6 +198,7 @@ enum LanguageResolver {
 final class AppSettings: ObservableObject {
     enum Key {
         static let uiLanguage = "uiLanguage"
+        static let appLanguage = "appLanguage"
         static let chineseScript = "chineseScript"
         static let direction = "translationDirection"
         static let sourceLanguage = "sourceLanguage"
@@ -181,6 +208,8 @@ final class AppSettings: ObservableObject {
         static let englishRecognition = "englishRecognition"
         static let micSensitivity = "micSensitivity"
         static let captionSize = "captionSize"
+        static let audioInputMode = "audioInputMode"
+        static let pipTranslationOnly = "pipTranslationOnly"
     }
 
     private let defaults: UserDefaults
@@ -188,7 +217,10 @@ final class AppSettings: ObservableObject {
     private let systemChinese: ChineseScript?
 
     @Published var uiLanguagePreference: UILanguagePreference {
-        didSet { defaults.set(uiLanguagePreference.rawValue, forKey: Key.uiLanguage) }
+        didSet {
+            defaults.set(uiLanguagePreference.rawValue, forKey: Key.uiLanguage)
+            defaults.set(uiLanguagePreference.rawValue, forKey: Key.appLanguage)
+        }
     }
     @Published var chineseScriptPreference: ChineseScriptPreference {
         didSet { defaults.set(chineseScriptPreference.rawValue, forKey: Key.chineseScript) }
@@ -230,6 +262,12 @@ final class AppSettings: ObservableObject {
     @Published var captionSize: CaptionSize {
         didSet { defaults.set(captionSize.rawValue, forKey: Key.captionSize) }
     }
+    @Published var audioInputMode: AudioInputMode {
+        didSet { defaults.set(audioInputMode.rawValue, forKey: Key.audioInputMode) }
+    }
+    @Published var pipTranslationOnly: Bool {
+        didSet { defaults.set(pipTranslationOnly, forKey: Key.pipTranslationOnly) }
+    }
 
     init(
         defaults: UserDefaults = .standard,
@@ -240,7 +278,8 @@ final class AppSettings: ObservableObject {
         self.systemLanguage = systemLanguage
         self.systemChinese = systemChinese
 
-        let uiPref = UILanguagePreference(rawValue: defaults.string(forKey: Key.uiLanguage) ?? "") ?? .system
+        let savedLangRaw = defaults.string(forKey: Key.uiLanguage) ?? defaults.string(forKey: Key.appLanguage) ?? ""
+        let uiPref = UILanguagePreference(rawValue: savedLangRaw) ?? .system
         let scriptPref = ChineseScriptPreference(rawValue: defaults.string(forKey: Key.chineseScript) ?? "") ?? .auto
         let engRec = EnglishRecognitionPreference(rawValue: defaults.string(forKey: Key.englishRecognition) ?? "") ?? .accuracy
         let resolvedUi = LanguageResolver.uiLanguage(preference: uiPref, system: systemLanguage)
@@ -252,6 +291,8 @@ final class AppSettings: ObservableObject {
         self.englishRecognition = engRec
         self.micSensitivity = MicSensitivity(rawValue: defaults.string(forKey: Key.micSensitivity) ?? "") ?? .high
         self.captionSize = CaptionSize(rawValue: defaults.string(forKey: Key.captionSize) ?? "") ?? .small
+        self.audioInputMode = AudioInputMode(rawValue: defaults.string(forKey: Key.audioInputMode) ?? "") ?? .microphone
+        self.pipTranslationOnly = defaults.bool(forKey: Key.pipTranslationOnly)
 
         if let savedSource = defaults.string(forKey: Key.sourceLanguage).flatMap(SourceLanguageOption.init(rawValue:)),
            let savedTarget = defaults.string(forKey: Key.targetLanguage).flatMap(TargetLanguage.init(rawValue:)) {

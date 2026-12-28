@@ -1,0 +1,244 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Offline Captions</string>
+
+    <string name="common_close">Close</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="common_retry">Retry</string>
+    <string name="common_copy">Copy</string>
+    <string name="common_included">Included</string>
+    <string name="common_locked">Locked</string>
+    <string name="common_unlocked">Unlocked</string>
+    <string name="common_pro_badge">PRO</string>
+
+    <string name="main_title">Offline Captions</string>
+    <string name="main_record_only_status">Record-only mode (no translation load)</string>
+    <string name="main_llm_loading">Loading LLM</string>
+    <string name="main_llm_missing">No LLM model loaded</string>
+    <string name="main_llm_error">LLM error</string>
+    <string name="main_preparing">Preparing</string>
+    <string name="main_pending_translations">%1$d pending</string>
+    <string name="main_font_size_btn">Aa %1$s</string>
+    <string name="main_bidirectional_badge">2-Way</string>
+    <string name="main_record_only">Record</string>
+    <string name="main_record_only_active">Record ✓</string>
+    <string name="main_selected_count">%1$d / %2$d selected</string>
+    <string name="main_jump_to_latest">Latest</string>
+    <string name="main_missing_model_suffix">%1$s (missing)</string>
+
+    <string name="main_mic_start">Start Live Captions</string>
+    <string name="main_mic_start_record">Start Recording</string>
+    <string name="main_mic_stop">Stop Listening</string>
+    <string name="main_mic_silent">No mic signal (silent)</string>
+    <string name="main_mic_speech_detected">Voice detected, transcribing…</string>
+    <string name="main_mic_waiting">Listening…</string>
+    <string name="main_mic_sensitivity_prefix">Gain: %1$s</string>
+    <string name="main_mic_emulator_hint">Tip: In emulator, enable virtual microphone host input.</string>
+    <string name="main_free_countdown">Free %1$02d:%2$02d</string>
+
+    <string name="main_empty_listening">Listening (%1$s)…</string>
+    <string name="main_empty_record_ready">Record-Only Ready</string>
+    <string name="main_empty_ready">Offline Engine Ready</string>
+    <string name="main_empty_asr_only">ASR Ready (record or download a translator)</string>
+    <string name="main_empty_initializing">Initializing local models…</string>
+    <string name="main_empty_desc_record">Offline EN / ZH / JA / KO / YUE speech-to-text. Tap any card for full-screen display &amp; TTS.</string>
+    <string name="main_empty_desc_translate">Offline 5-language translation &amp; two-way mode. Tap any card to show full-screen to others.</string>
+    <string name="main_draft_label">Live Draft</string>
+    <string name="main_translating">Translating…</string>
+    <string name="main_waiting_llm">Waiting for translator…</string>
+    <string name="main_translation_failed">Translation failed</string>
+    <string name="main_not_translated">Not translated</string>
+    <string name="main_retranslate">Retranslate</string>
+    <string name="main_import_llm_hint">(Download or import a GGUF model to translate)</string>
+
+    <string name="main_banner_asr_loading">Preparing Speech Engine</string>
+    <string name="main_banner_llm_loading">Preparing Translator</string>
+    <string name="main_banner_llm_missing_title">No translation model (.gguf) loaded</string>
+    <string name="main_banner_llm_missing_desc">Open Model Manager to download Qwen3, or switch to Record-Only mode.</string>
+    <string name="main_banner_model_manager">Models</string>
+
+    <string name="main_snack_no_copy">Nothing to copy</string>
+    <string name="main_snack_mic_permission">Microphone permission is required for live captions</string>
+    <string name="main_snack_exported">Exported subtitle file (.%1$s)</string>
+    <string name="main_snack_export_failed">Export failed</string>
+    <string name="main_snack_copied_selected">Copied %1$d selected lines</string>
+    <string name="main_snack_copied_all">Copied full transcript (%1$d lines)</string>
+    <string name="main_snack_copied_single">Copied sentence</string>
+    <string name="main_snack_no_export">Nothing to export</string>
+    <string name="main_snack_rescanned">Local model directory rescanned</string>
+
+    <string name="paywall_title_upgrade">Upgrade to Pro (One-Time)</string>
+    <string name="paywall_title_active">Pro Unlocked</string>
+    <string name="paywall_subtitle">Pay once, unlock forever. No subscription. 100%% offline and private.</string>
+    <string name="paywall_col_feature">Feature</string>
+    <string name="paywall_col_free">Free</string>
+    <string name="paywall_col_pro">Pro</string>
+    <string name="paywall_feat_duration">Daily live caption quota</string>
+    <string name="paywall_val_5min">10 min/day</string>
+    <string name="paywall_val_unlimited">Unlimited</string>
+    <string name="paywall_feat_basic_asr">5-language ASR &amp; all models</string>
+    <string name="paywall_feat_large_models">Advanced models (Hy-MT2 / Qwen3.5)</string>
+    <string name="paywall_feat_export">SRT / TXT subtitle export</string>
+    <string name="paywall_feat_fullscreen_tts">Full-screen TTS &amp; floating overlay</string>
+    <string name="paywall_buy_with_price">Unlock Pro Forever · %1$s</string>
+    <string name="paywall_buy">Unlock Pro Forever</string>
+    <string name="paywall_active_badge">Pro License Active</string>
+    <string name="paywall_restore">Restore Purchases</string>
+    <string name="paywall_privacy">Privacy Policy</string>
+    <string name="paywall_terms">Terms of Use</string>
+    <string name="paywall_debug_toggle">Debug: Simulate Pro Unlocked</string>
+    <string name="paywall_free_limit_banner">Today\'s 10-minute free quota is used up (resets at midnight). Upgrade to Pro once for unlimited use.</string>
+    <string name="paywall_restart_5min">Resets tomorrow</string>
+    <string name="paywall_upgrade_btn">Upgrade Pro</string>
+    <string name="paywall_trigger_limit">All features are free for 10 min/day. Upgrade to Pro once for unlimited duration forever.</string>
+    <string name="paywall_trigger_export">Exporting SRT / TXT subtitle files requires Pro (one-time unlock).</string>
+    <string name="paywall_trigger_pro_model">\"%1$s\" is a Pro high-accuracy model. Upgrade once to download and use it.</string>
+    <string name="paywall_trigger_pro_local_model">\"%1$s\" is an advanced Pro model. Upgrade to Pro to switch to it.</string>
+
+    <string name="settings_title">Settings &amp; Model Manager</string>
+    <string name="settings_pro_active_title">Pro Active</string>
+    <string name="settings_pro_active_desc">All features unlocked · Unlimited daily usage active</string>
+    <string name="settings_pro_upgrade_desc">All features free (10 min/day) · Upgrade Pro for unlimited time</string>
+    <string name="settings_pro_upgrade_desc_price">All features free (10 min/day) · Upgrade Pro for unlimited time (%1$s)</string>
+    <string name="settings_app_language">App Language</string>
+    <string name="settings_follow_system">Follow System</string>
+    <string name="settings_mic_sensitivity">Mic Sensitivity:</string>
+    <string name="settings_font_size">Caption Size:</string>
+    <string name="settings_remote_models">Offline Model Downloads</string>
+    <string name="settings_local_models">Installed Translators (files/llm/*.gguf):</string>
+    <string name="settings_no_local_models">No .gguf models yet. Download Qwen3-0.6B (Free) or Qwen3-1.7B (Pro) above.</string>
+    <string name="settings_advanced_open">Advanced: Manual Model Setup ▴</string>
+    <string name="settings_advanced_closed">Advanced: Manual Import &amp; Rescan ▾</string>
+    <string name="settings_ready">Ready</string>
+    <string name="settings_not_installed">Not installed</string>
+    <string name="settings_manual_import">Import .gguf</string>
+    <string name="settings_rescan_models">Rescan Models</string>
+    <string name="settings_open_licenses">About &amp; Open-Source Licenses</string>
+    <string name="settings_pro_only_size">%1$d MB · Pro Only</string>
+    <string name="settings_tts_guide">TTS Tip: If Japanese, Korean, or Cantonese speech data is missing, tapping Speak in full-screen lets you install system offline voices.</string>
+
+    <string name="model_download">Download</string>
+    <string name="model_resume">Resume</string>
+    <string name="model_unlock">Unlock</string>
+    <string name="model_verifying">Verifying</string>
+    <string name="model_paused_progress">Paused (%1$d MB / %2$d MB) — tap Resume</string>
+    <string name="model_size_approx">%1$s · ~%2$d MB</string>
+
+    <string name="export_title">Copy &amp; Export</string>
+    <string name="export_scope">Scope:</string>
+    <string name="export_all_count">All (%1$d)</string>
+    <string name="export_selected_count">Selected (%1$d)</string>
+    <string name="export_pick_sentences">Select lines…</string>
+    <string name="export_content">Content:</string>
+    <string name="export_bilingual">Bilingual</string>
+    <string name="export_source_only">Source Only</string>
+    <string name="export_translation_only">Translation Only</string>
+    <string name="export_format">Format:</string>
+    <string name="export_include_timestamps">Include timestamps ([HH:mm:ss])</string>
+    <string name="export_file_btn">Export .%1$s</string>
+    <string name="export_file_pro_btn">Export (PRO)</string>
+
+    <string name="fullscreen_speak">Speak</string>
+    <string name="fullscreen_stop_speak">Stop</string>
+    <string name="fullscreen_flip">Flip 180°</string>
+    <string name="fullscreen_missing_tts">Offline voice data for \"%1$s\" is not installed</string>
+    <string name="fullscreen_install_tts">Install System Voice Data</string>
+
+    <string name="licenses_title">About &amp; Licenses</string>
+    <string name="licenses_summary">Version %1$s · All speech recognition and translation run 100%% offline on your device.</string>
+
+    <string name="sensitivity_normal">Std</string>
+    <string name="sensitivity_high">High</string>
+    <string name="sensitivity_ultra">Ultra</string>
+    <string name="font_compact">S</string>
+    <string name="font_standard">M</string>
+    <string name="font_large">L</string>
+
+    <!-- Live Draft & Stopped-State Source Editing -->
+    <string name="main_draft_recognizing">Recognizing speech…</string>
+    <string name="edit_source_title">Edit Recognized Text</string>
+    <string name="edit_source_hint">Fix any misheard words and re-translate right away.</string>
+    <string name="edit_source_save_only">Save</string>
+    <string name="edit_source_save_retranslate">Save &amp; Translate</string>
+    <string name="main_snack_edited_saved">Source text updated</string>
+    <string name="main_snack_edited_retranslating">Updated &amp; re-translating</string>
+
+    <!-- Offline TTS Shortcut -->
+    <string name="fullscreen_download_offline_tts">Download Offline Voice</string>
+
+    <!-- Localized Language Options -->
+    <string name="lang_picker_source_cd">Select source language</string>
+    <string name="lang_picker_target_cd">Select target language</string>
+    <string name="lang_code_en">EN</string>
+    <string name="lang_code_zh">ZH</string>
+    <string name="lang_code_ja">JA</string>
+    <string name="lang_code_ko">KO</string>
+    <string name="lang_code_yue">YUE</string>
+
+    <string name="src_lang_auto">Auto (5-Lang)</string>
+    <string name="src_lang_en_pro">English Pro</string>
+    <string name="src_lang_en_fast">English Fast</string>
+    <string name="src_lang_zh">Chinese</string>
+    <string name="src_lang_ja">Japanese</string>
+    <string name="src_lang_ko">Korean</string>
+    <string name="src_lang_yue">Cantonese</string>
+
+    <string name="src_desc_auto">SenseVoice-Small auto-detects ZH / EN / JA / KO / YUE</string>
+    <string name="src_desc_en_pro">Moonshine-Medium-EN high-accuracy English ASR</string>
+    <string name="src_desc_en_fast">SenseVoice-Small fast English ASR</string>
+    <string name="src_desc_zh">SenseVoice-Small Chinese (with code-switching)</string>
+    <string name="src_desc_ja">SenseVoice-Small Japanese ASR</string>
+    <string name="src_desc_ko">SenseVoice-Small Korean ASR</string>
+    <string name="src_desc_yue">SenseVoice-Small Cantonese ASR</string>
+
+    <string name="tgt_lang_none">No Translation (Record Only)</string>
+    <string name="tgt_lang_zh_tw">Traditional Chinese</string>
+    <string name="tgt_lang_zh_cn">Simplified Chinese</string>
+    <string name="tgt_lang_en">English</string>
+    <string name="tgt_lang_ja">Japanese</string>
+    <string name="tgt_lang_ko">Korean</string>
+
+    <string name="tgt_code_none">Record</string>
+    <string name="tgt_code_zh_tw">ZH-TW</string>
+    <string name="tgt_code_zh_cn">ZH-CN</string>
+    <string name="tgt_code_en">EN</string>
+    <string name="tgt_code_ja">JA</string>
+    <string name="tgt_code_ko">KO</string>
+
+    <string name="mode_summary_record_only">%1$s · Record Only</string>
+    <string name="mode_summary_bidirectional">%1$s ↔ %2$s (Bidirectional)</string>
+
+    <!-- Model Catalog Localized Summaries -->
+    <string name="catalog_summary_sensevoice">Fast 5-language ASR (ZH / EN / JA / KO / YUE)</string>
+    <string name="catalog_summary_qwen3_06b">Ultra-light fast translator (Free, smallest size)</string>
+    <string name="catalog_summary_qwen35_08b">Balanced 5-language translator (Free, steady streaming)</string>
+    <string name="catalog_summary_hymt2_q3km">Top sub-1GB translation model (Pro)</string>
+    <string name="catalog_summary_tts_supertonic3">4-language offline TTS pack (ZH / EN / JA / KO) when system TTS is missing</string>
+    <string name="catalog_summary_tts_zh">Lightweight Chinese offline TTS pack (for devices without Chinese TTS)</string>
+    <string name="catalog_summary_tts_ko">Korean offline TTS pack (auto fallback when system lacks Korean TTS)</string>
+    <!-- Internal Audio & Floating Subtitle Overlay -->
+    <string name="audio_mode_mic">Microphone</string>
+    <string name="audio_mode_internal">Device Audio (Overlay)</string>
+    <string name="audio_mode_internal_hint">Captures YouTube/video audio directly and floats subtitles over other apps (DRM apps stay silent per Android policy)</string>
+    <string name="overlay_start_btn">Start Floating Subtitles</string>
+    <string name="overlay_stop_btn">Stop Floating Subtitles</string>
+    <string name="overlay_active_badge">Overlay Active</string>
+    <string name="overlay_badge_default">Device Audio</string>
+    <string name="overlay_btn_bilingual">Both</string>
+    <string name="overlay_btn_trans_only">Trans</string>
+    <string name="overlay_waiting_audio">Waiting for device audio… (tap to hide bar, drag to move)</string>
+    <string name="overlay_listening_live">Listening…</string>
+    <string name="overlay_notif_channel">Floating Device Audio Subtitles</string>
+    <string name="overlay_notif_title">Offline Floating Subtitles Active</string>
+    <string name="overlay_notif_text">Capturing device audio and translating offline</string>
+    <string name="overlay_notif_text_locked">Overlay touch-locked — tap here to unlock or stop</string>
+    <string name="overlay_notif_lock">Lock Touch</string>
+    <string name="overlay_notif_unlock">Unlock Overlay</string>
+    <string name="overlay_notif_stop">Stop</string>
+    <string name="overlay_snack_need_android10">Internal audio capture requires Android 10 or higher</string>
+    <string name="overlay_snack_grant_overlay">Please allow \"Display over other apps\" to show floating subtitles</string>
+    <string name="overlay_snack_need_permission">Overlay permission is required for floating subtitles</string>
+    <string name="overlay_snack_capture_canceled">Device audio capture permission canceled</string>
+    <string name="overlay_error_permission_denied">System audio capture permission denied</string>
+    <string name="overlay_error_start_failed">Failed to start internal audio capture service</string>
+</resources>

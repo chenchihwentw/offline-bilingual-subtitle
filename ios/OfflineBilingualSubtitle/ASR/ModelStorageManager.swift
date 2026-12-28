@@ -60,29 +60,33 @@ final class ModelStorageManager {
     func scanAsrModels() -> AsrModelBundle {
         ensureDirectoryStructure()
 
-        // 支援放在 Documents/asr/silero_vad.onnx 或直接放 Documents/silero_vad.onnx
-        let vadCandidates = [
+        // 支援優先從 Documents/asr/ 讀取，若無則回退至 App 安裝包內建的開箱即用模型（BundledModels/asr/）
+        let bundledAsrDir = Bundle.main.resourceURL?.appendingPathComponent("BundledModels/asr", isDirectory: true)
+        var vadCandidates: [URL] = [
             asrDir.appendingPathComponent("silero_vad.onnx"),
             documentsDir.appendingPathComponent("silero_vad.onnx")
         ]
+        if let bundledAsrDir {
+            vadCandidates.append(bundledAsrDir.appendingPathComponent("silero_vad.onnx"))
+        }
         let vadURL = vadCandidates.first(where: nonEmptyFileExists)
 
-        let msPre = moonshineDir.appendingPathComponent("preprocess.onnx")
-        let msEnc = moonshineDir.appendingPathComponent("encode.int8.onnx")
-        let msUnc = moonshineDir.appendingPathComponent("uncached_decode.int8.onnx")
-        let msCac = moonshineDir.appendingPathComponent("cached_decode.int8.onnx")
-        let msTok = moonshineDir.appendingPathComponent("tokens.txt")
-
-        let moonshine: MoonshineModelPaths? =
-            [msPre, msEnc, msUnc, msCac, msTok].allSatisfy(nonEmptyFileExists)
-            ? MoonshineModelPaths(
+        let moonshineDirs: [URL] = [moonshineDir] + (bundledAsrDir.map { [$0.appendingPathComponent("moonshine", isDirectory: true)] } ?? [])
+        let moonshine: MoonshineModelPaths? = moonshineDirs.lazy.compactMap { dir in
+            let msPre = dir.appendingPathComponent("preprocess.onnx")
+            let msEnc = dir.appendingPathComponent("encode.int8.onnx")
+            let msUnc = dir.appendingPathComponent("uncached_decode.int8.onnx")
+            let msCac = dir.appendingPathComponent("cached_decode.int8.onnx")
+            let msTok = dir.appendingPathComponent("tokens.txt")
+            guard [msPre, msEnc, msUnc, msCac, msTok].allSatisfy(nonEmptyFileExists) else { return nil }
+            return MoonshineModelPaths(
                 preprocessor: msPre,
                 encoder: msEnc,
                 uncachedDecoder: msUnc,
                 cachedDecoder: msCac,
                 tokens: msTok
             )
-            : nil
+        }.first
 
         let svModel = senseVoiceDir.appendingPathComponent("model.int8.onnx")
         let svTok = senseVoiceDir.appendingPathComponent("tokens.txt")

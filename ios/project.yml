@@ -1,6 +1,13 @@
 name: OfflineBilingualSubtitle
 options:
   bundleIdPrefix: com.bilingual
+  developmentLanguage: zh-Hant
+  knownRegions:
+    - zh-Hant
+    - zh-Hans
+    - en
+    - ja
+    - ko
   deploymentTarget:
     iOS: "16.0"
   xcodeVersion: "16.0"
@@ -26,6 +33,7 @@ targets:
       - path: OfflineBilingualSubtitle
         excludes:
           - "**/*.md"
+          - "**/*.storekit"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.bilingual.subtitle
@@ -54,10 +62,14 @@ targets:
         CODE_SIGN_IDENTITY: ""
     # 測試只在模擬器跑（sh ios/scripts/test_simulator.sh）；`xcodebuild build` 不會編測試目標，iPhone 版建置不受影響
     scheme:
+      storeKitConfiguration: OfflineBilingualSubtitle/Store/OfflineBilingualSubtitle.storekit
       testTargets:
         - OfflineBilingualSubtitleTests
         - OfflineBilingualSubtitleUITests
     dependencies:
+      - target: BroadcastUploadExtension
+        embed: true
+        codeSign: false
       - framework: ThirdParty/sherpa-onnx/sherpa-onnx.xcframework
         embed: false
       # sherpa-onnx ios-static does not bundle ONNX Runtime; link the static onnxruntime.xcframework (downloaded in CI)
@@ -67,13 +79,44 @@ targets:
       - sdk: CoreML.framework
       - sdk: Accelerate.framework
       - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
       - sdk: AudioToolbox.framework
       - sdk: CoreMedia.framework
+      - sdk: CoreVideo.framework
       - sdk: Foundation.framework
       - sdk: Metal.framework
       - sdk: MetalKit.framework
       - sdk: MetalPerformanceShaders.framework
+      - sdk: Network.framework
+      - sdk: ReplayKit.framework
+      - sdk: StoreKit.framework
       - sdk: UIKit.framework
+      - sdk: libz.tbd
+
+  # 螢幕廣播內部音訊轉發擴充套件（只收 audioApp 並透過 127.0.0.1 傳給主 App，< 10 MB 記憶體，免 App Group）
+  BroadcastUploadExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: BroadcastUploadExtension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bilingual.subtitle.BroadcastUpload
+        PRODUCT_NAME: BroadcastUploadExtension
+        INFOPLIST_FILE: BroadcastUploadExtension/Info.plist
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+    dependencies:
+      - sdk: ReplayKit.framework
+      - sdk: Network.framework
+      - sdk: CoreMedia.framework
+      - sdk: AVFoundation.framework
+      - sdk: Accelerate.framework
 
   # 單元測試：語言規則、簡繁轉換、模式選擇、提示詞、介面文字（掛在 App 內執行，可讀 App 內的詞庫）
   OfflineBilingualSubtitleTests:

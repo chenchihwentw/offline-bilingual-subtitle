@@ -1,8 +1,11 @@
 package com.bilingual.subtitle.ui
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.media.projection.MediaProjection
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.Log
@@ -13,27 +16,44 @@ import com.bilingual.subtitle.asr.AsrModelPaths
 import com.bilingual.subtitle.asr.AssetExtractor
 import com.bilingual.subtitle.asr.SherpaAsrEngine
 import com.bilingual.subtitle.audio.ActiveAudioSource
+import com.bilingual.subtitle.audio.AndroidTtsManager
 import com.bilingual.subtitle.audio.AudioCaptureManager
+import com.bilingual.subtitle.audio.AudioInputMode
 import com.bilingual.subtitle.audio.AudioMeterState
-import com.bilingual.subtitle.llm.LlamaConfig
+import com.bilingual.subtitle.audio.TtsSpeakResult
+import com.bilingual.subtitle.billing.BillingManager
+import com.bilingual.subtitle.billing.BillingUiState
+import com.bilingual.subtitle.billing.ProGate
+import com.bilingual.subtitle.download.ModelDownloadManager
+import com.bilingual.subtitle.download.ModelManagerState
+import com.bilingual.subtitle.llm.ChineseConverter
 import com.bilingual.subtitle.llm.LlamaTranslator
+import com.bilingual.subtitle.llm.LlmModelFamily
 import com.bilingual.subtitle.model.AsrBackend
 import com.bilingual.subtitle.model.ContextPair
 import com.bilingual.subtitle.model.MicSensitivity
+import com.bilingual.subtitle.model.RemoteModelDescriptor
 import com.bilingual.subtitle.model.ResolvedAsrConfig
 import com.bilingual.subtitle.model.SourceLanguageOption
 import com.bilingual.subtitle.model.SpokenLanguage
 import com.bilingual.subtitle.model.SubtitleEntry
 import com.bilingual.subtitle.model.SubtitleFontSize
 import com.bilingual.subtitle.model.TargetLanguage
+import com.bilingual.subtitle.overlay.FloatingSubtitleBridge
+import com.bilingual.subtitle.overlay.FloatingSubtitleSnapshot
+import com.bilingual.subtitle.overlay.MediaProjectionOverlayService
+import com.bilingual.subtitle.overlay.OverlayServiceEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -58,6 +78,11 @@ enum class ExportContentOption(val label: String) {
     TRANSLATION_ONLY("僅譯文")
 }
 
+enum class ExportFileFormat(val extension: String, val mimeType: String, val label: String) {
+    TXT("txt", "text/plain", "TXT 純文字"),
+    SRT("srt", "application/x-subrip", "SRT 字幕檔")
+}
+
 data class SubtitleUiState(
     val sourceLanguage: SourceLanguageOption = SourceLanguageOption.EN_PRO,
     val targetLanguage: TargetLanguage = TargetLanguage.ZH_TW,
@@ -65,6 +90,8 @@ data class SubtitleUiState(
     val isBidirectional: Boolean = false,
     val micSensitivity: MicSensitivity = MicSensitivity.HIGH,
     val fontSize: SubtitleFontSize = SubtitleFontSize.COMPACT,
+    val audioInputMode: AudioInputMode = AudioInputMode.MICROPHONE,
+    val isInternalAudioOverlayActive: Boolean = false,
     val hasMoonshineModel: Boolean = false,
     val hasSenseVoiceModel: Boolean = false,
     val asrState: EngineLoadState = EngineLoadState.Idle,
@@ -75,6 +102,10 @@ data class SubtitleUiState(
     val activeAudioSource: ActiveAudioSource? = null,
     val isSpeechDetected: Boolean = false,
     val pendingTranslationCount: Int = 0,
+    /** 免費版單次收音倒數剩餘秒數（Pro 或未收音時為 null） */
+    val freeSessionRemainingSeconds: Int? = null,
+    /** 免費版單次收音是否剛觸發 5 分鐘上限並自動暫停 */
+    val freeLimitReached: Boolean = false,
     /** 目前正在講話中的即時原文草稿（淺灰色斜體） */
     val currentDraftText: String = "",
     /** 已定稿的字幕／純記錄列表 */
@@ -128,6 +159,7 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
         private const val KEY_BIDIRECTIONAL = "is_bidirectional"
         private const val KEY_MIC_SENSITIVITY = "mic_sensitivity"
         private const val KEY_FONT_SIZE = "font_size"
+        private const val KEY_AUDIO_INPUT_MODE = "audio_input_mode"
     }
 
     private val appContext = application.applicationContext
@@ -139,6 +171,13 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
         }
     }
     private val llamaTranslator = LlamaTranslator()
+    private val billingManager = BillingManager(appContext)
+    private val modelDownloadManager = ModelDownloadManager(appContext)
+    private val ttsManager = AndroidTtsManager(appContext)
+
+    val billingState: StateFlow<BillingUiState> = billingManager.state
+    val modelManagerState: StateFlow<ModelManagerState> = modelDownloadManager.state
+    val isSpeaking: StateFlow<Boolean> = ttsManager.isSpeaking
 
     private val entryIdGenerator = AtomicLong(1L)
     private val pendingTranslations = AtomicInteger(0)
@@ -162,22 +201,160 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
             lastTranslationTarget = loadSavedLastTranslationTarget(),
             isBidirectional = prefs.getBoolean(KEY_BIDIRECTIONAL, false),
             micSensitivity = loadSavedMicSensitivity(),
-            fontSize = loadSavedFontSize()
+            fontSize = loadSavedFontSize(),
+            audioInputMode = loadSavedAudioInputMode(),
+            freeSessionRemainingSeconds = ProGate.remainingDailyFreeSeconds(
+                ProGate.getDailyUsedSeconds(appContext),
+                billingManager.state.value.isPro
+            )
         )
     )
     val uiState: StateFlow<SubtitleUiState> = _uiState.asStateFlow()
 
     private var cachedAsrPaths: AsrModelPaths? = null
     private var activeAsrConfig: ResolvedAsrConfig? = null
+    private var activeMediaProjection: MediaProjection? = null
 
     private var audioProducerJob: Job? = null
     private var asrConsumerJob: Job? = null
     private var llmWorkerJob: Job? = null
     private var asrSwitchJob: Job? = null
+    private var freeSessionTimerJob: Job? = null
 
     init {
+        ChineseConverter.preload(appContext)
         startLlmWorker()
         initializeEngines()
+        observeBillingChanges()
+        observeFloatingOverlayBridge()
+    }
+
+    private fun observeFloatingOverlayBridge() {
+        viewModelScope.launch {
+            FloatingSubtitleBridge.events.collect { event ->
+                when (event) {
+                    is OverlayServiceEvent.MediaProjectionReady -> {
+                        startInternalAudioListening(event.projection)
+                    }
+                    is OverlayServiceEvent.ProjectionFailed -> {
+                        activeMediaProjection = null
+                        _uiState.update {
+                            it.copy(
+                                isInternalAudioOverlayActive = false,
+                                errorBanner = event.message
+                            )
+                        }
+                    }
+                    OverlayServiceEvent.StopRequested -> {
+                        stopListening(stopOverlayService = false)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            uiState.collect { state ->
+                if (state.isInternalAudioOverlayActive || FloatingSubtitleBridge.isServiceRunning.value) {
+                    pushFloatingOverlaySnapshot(state)
+                }
+            }
+        }
+        viewModelScope.launch {
+            FloatingSubtitleBridge.localeVersion.collect {
+                val state = _uiState.value
+                if (state.isInternalAudioOverlayActive || FloatingSubtitleBridge.isServiceRunning.value) {
+                    pushFloatingOverlaySnapshot(state)
+                }
+            }
+        }
+    }
+
+    private fun pushFloatingOverlaySnapshot(state: SubtitleUiState) {
+        val recentItems = state.entries.takeLast(15).map { entry ->
+            com.bilingual.subtitle.overlay.FloatingSubtitleItem(
+                id = entry.id,
+                sourceText = entry.sourceText,
+                translatedText = entry.translatedText,
+                isRecordOnly = entry.isRecordOnly,
+                isTranslating = entry.isTranslating
+            )
+        }
+        FloatingSubtitleBridge.updateSnapshot(
+            FloatingSubtitleSnapshot(
+                modeLabel = state.localizedModeSummary(appContext),
+                items = recentItems,
+                currentDraftText = state.currentDraftText,
+                isSpeechDetected = state.isSpeechDetected,
+                isRecordOnly = state.isRecordOnly,
+                freeRemainingSeconds = state.freeSessionRemainingSeconds,
+                freeLimitReached = state.freeLimitReached
+            )
+        )
+    }
+
+    fun setAudioInputMode(mode: AudioInputMode) {
+        if (mode == AudioInputMode.INTERNAL_AUDIO && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            _uiState.update {
+                it.copy(errorBanner = "手機內部音訊擷取需要 Android 10 (API 29) 以上系統")
+            }
+            return
+        }
+        if (_uiState.value.audioInputMode == mode) return
+        if (_uiState.value.isListening) {
+            stopListening()
+        }
+        prefs.edit().putString(KEY_AUDIO_INPUT_MODE, mode.name).apply()
+        _uiState.update { it.copy(audioInputMode = mode, errorBanner = null) }
+    }
+
+    private fun observeBillingChanges() {
+        viewModelScope.launch {
+            billingManager.state.collect { state ->
+                if (state.isPro) {
+                    freeSessionTimerJob?.cancel()
+                    freeSessionTimerJob = null
+                    _uiState.update {
+                        it.copy(
+                            freeSessionRemainingSeconds = null,
+                            freeLimitReached = false
+                        )
+                    }
+                } else {
+                    val used = ProGate.getDailyUsedSeconds(appContext)
+                    _uiState.update {
+                        it.copy(
+                            freeSessionRemainingSeconds = ProGate.remainingDailyFreeSeconds(used, isPro = false),
+                            freeLimitReached = ProGate.hasReachedDailyFreeLimit(used, isPro = false)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun hasDailyFreeQuotaRemaining(): Boolean {
+        val isPro = billingManager.state.value.isPro
+        if (isPro) return true
+        val used = ProGate.getDailyUsedSeconds(appContext)
+        val remaining = ProGate.remainingDailyFreeSeconds(used, isPro = false) ?: return true
+        _uiState.update {
+            it.copy(
+                freeSessionRemainingSeconds = remaining,
+                freeLimitReached = remaining <= 0
+            )
+        }
+        return remaining > 0
+    }
+
+    fun resetDebugDailyQuota() {
+        if (!com.bilingual.subtitle.BuildConfig.DEBUG) return
+        ProGate.resetDailyUsage(appContext)
+        val isPro = billingManager.state.value.isPro
+        _uiState.update {
+            it.copy(
+                freeSessionRemainingSeconds = ProGate.remainingDailyFreeSeconds(0, isPro),
+                freeLimitReached = false
+            )
+        }
     }
 
     /**
@@ -391,19 +568,26 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
             return
         }
         val wasListening = _uiState.value.isListening
+        val preservedProjection = if (_uiState.value.isInternalAudioOverlayActive) activeMediaProjection else null
         asrSwitchJob?.cancel()
         asrSwitchJob = viewModelScope.launch {
             if (wasListening) {
-                stopListeningAndAwait()
+                stopListeningAndAwait(keepProjectionForResume = preservedProjection != null)
             }
-            loadAsrForConfig(paths, desired, resumeListening = wasListening)
+            loadAsrForConfig(
+                paths,
+                desired,
+                resumeListening = wasListening,
+                resumeProjection = preservedProjection
+            )
         }
     }
 
     private suspend fun loadAsrForConfig(
         paths: AsrModelPaths,
         config: ResolvedAsrConfig,
-        resumeListening: Boolean
+        resumeListening: Boolean,
+        resumeProjection: MediaProjection? = null
     ) {
         _uiState.update {
             it.copy(
@@ -419,7 +603,11 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
                     it.copy(asrState = EngineLoadState.Ready("${config.displayLabel} + Silero VAD"))
                 }
                 if (resumeListening) {
-                    startListening()
+                    if (resumeProjection != null) {
+                        startInternalAudioListening(resumeProjection)
+                    } else {
+                        startListening()
+                    }
                 }
             },
             onFailure = { err ->
@@ -436,16 +624,28 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
             val models = listLocalLlmModels()
             _uiState.update { it.copy(availableLlmModels = models) }
 
-            val preferred = models.firstOrNull {
+            val isPro = billingManager.state.value.isPro
+            val eligibleModels = models.filter { ProGate.canUseLlmModel(it, isPro) }
+            // 優先順序：Hy-MT2-1.8B（Pro 最強）→ Qwen3.5-0.8B（平衡推薦）→ Qwen3-0.6B（極速輕量）
+            val preferred = eligibleModels.firstOrNull {
+                LlmModelFamily.fromFileName(it.name) == LlmModelFamily.HY_MT2
+            } ?: eligibleModels.firstOrNull {
+                LlmModelFamily.fromFileName(it.name) == LlmModelFamily.QWEN3_5
+            } ?: eligibleModels.firstOrNull {
                 it.name.equals(LlamaTranslator.DEFAULT_MODEL_FILENAME, ignoreCase = true)
-            } ?: models.firstOrNull()
+            } ?: eligibleModels.firstOrNull()
 
             if (preferred == null) {
                 val llmDir = File(appContext.filesDir, LlamaTranslator.DEFAULT_MODEL_DIR)
+                val hasLockedProModels = models.isNotEmpty() && !isPro
                 _uiState.update {
                     it.copy(
                         llmState = EngineLoadState.MissingModel(
-                            "尚未在 ${llmDir.name}/ 找到 .gguf 模型，請點擊匯入 Qwen3-1.7B-Instruct-Q4_K_M.gguf"
+                            if (hasLockedProModels) {
+                                "本機僅找到進階 Pro 模型，請在模型管理頁下載免費輕量模型（Qwen3.5-0.8B / Qwen3-0.6B）或升級 Pro"
+                            } else {
+                                "尚未在 ${llmDir.name}/ 找到 .gguf 模型，請至模型管理頁一鍵下載或手動匯入"
+                            }
                         ),
                         activeLlmModelName = null
                     )
@@ -454,6 +654,76 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
                 loadLlmModel(preferred)
             }
         }
+    }
+
+    fun rescanAllModels() {
+        modelDownloadManager.refreshInstalledStatuses()
+        ttsManager.refreshOfflinePacks()
+        initializeEngines()
+    }
+
+    fun refreshRemoteModelCatalog() {
+        modelDownloadManager.fetchRemoteCatalog()
+    }
+
+    fun startOrResumeModelDownload(descriptor: RemoteModelDescriptor) {
+        modelDownloadManager.startOrResumeDownload(descriptor) {
+            rescanAllModels()
+        }
+    }
+
+    fun pauseModelDownload(modelId: String) {
+        modelDownloadManager.pauseDownload(modelId)
+    }
+
+    fun deleteDownloadedModel(descriptor: RemoteModelDescriptor) {
+        modelDownloadManager.deleteInstalledModel(descriptor) {
+            rescanAllModels()
+        }
+    }
+
+    fun launchProPurchase(activity: Activity) {
+        billingManager.launchPurchase(activity)
+    }
+
+    fun restoreProPurchases() {
+        billingManager.restorePurchases()
+    }
+
+    fun setDebugProOverride(enabled: Boolean) {
+        billingManager.setDebugProOverride(enabled)
+    }
+
+    fun clearBillingStatusMessage() {
+        billingManager.clearStatusMessage()
+    }
+
+    fun speakEntry(entry: SubtitleEntry): TtsSpeakResult {
+        // 朗讀時先停止收音，避免喇叭播放的聲音回灌進麥克風造成重複辨識
+        if (_uiState.value.isListening) {
+            stopListening()
+        }
+        val useTranslation = entry.translatedText.isNotBlank() && !entry.targetLanguage.isRecordOnly
+        val text = if (useTranslation) entry.translatedText else entry.sourceText
+        val locale = if (useTranslation) {
+            AndroidTtsManager.localeForTarget(entry.targetLanguage)
+        } else {
+            AndroidTtsManager.localeForSpoken(entry.sourceLanguage)
+        }
+        val label = if (useTranslation) {
+            entry.targetLanguage.localizedShortLabel(appContext)
+        } else {
+            entry.sourceLanguage.localizedShortCode(appContext)
+        }
+        return ttsManager.speak(text = text, locale = locale, languageLabel = label)
+    }
+
+    fun stopSpeaking() {
+        ttsManager.stop()
+    }
+
+    fun dismissFreeLimitNotice() {
+        _uiState.update { it.copy(freeLimitReached = false) }
     }
 
     fun setMicSensitivity(sensitivity: MicSensitivity) {
@@ -481,6 +751,65 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
 
     fun cycleFontSize() {
         setFontSize(_uiState.value.fontSize.next())
+    }
+
+    /**
+     * 停止收音後編輯 ASR 辨識出的原文，並可立即依修改後的原文重新翻譯。
+     * 收音進行中禁止編輯，避免與即時串流定稿衝突。
+     */
+    fun updateEntrySourceText(
+        entryId: Long,
+        newSourceText: String,
+        retranslate: Boolean = true
+    ): Boolean {
+        val state = _uiState.value
+        if (state.isListening) return false
+        val cleaned = newSourceText.trim()
+        if (cleaned.isEmpty()) return false
+
+        val idx = state.entries.indexOfLast { it.id == entryId }
+        if (idx < 0) return false
+        val entry = state.entries[idx]
+
+        val effectiveTarget = if (entry.targetLanguage.isRecordOnly && retranslate) {
+            state.lastTranslationTarget.takeUnless { it.isRecordOnly } ?: TargetLanguage.NONE
+        } else {
+            entry.targetLanguage
+        }
+        val shouldRetranslate = retranslate && !effectiveTarget.isRecordOnly && llamaTranslator.isModelLoaded
+
+        _uiState.update { current ->
+            val targetIdx = current.entries.indexOfLast { it.id == entryId }
+            if (targetIdx < 0) return@update current
+            val updated = current.entries.toMutableList()
+            val cur = updated[targetIdx]
+            updated[targetIdx] = cur.copy(
+                sourceText = cleaned,
+                targetLanguage = effectiveTarget,
+                translatedText = if (shouldRetranslate) "" else cur.translatedText,
+                isTranslating = shouldRetranslate,
+                translationFailed = false
+            )
+            current.copy(entries = updated)
+        }
+
+        // 若修改的是最後一句，清空舊前文快取避免後續翻譯沿用錯誤的辨識原文
+        if (idx == state.entries.lastIndex) {
+            clearRecentContextHistory()
+        }
+
+        if (shouldRetranslate) {
+            enqueueTranslationRequest(
+                TranslationRequest(
+                    entryId = entry.id,
+                    sourceText = cleaned,
+                    sourceLanguage = entry.sourceLanguage,
+                    targetLanguage = effectiveTarget,
+                    isRetry = true
+                )
+            )
+        }
+        return true
     }
 
     /**
@@ -531,6 +860,12 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun loadLlmModel(modelFile: File) {
+        if (!ProGate.canUseLlmModel(modelFile, billingManager.state.value.isPro)) {
+            _uiState.update {
+                it.copy(errorBanner = "「${modelFile.name}」為 Pro 專屬進階大模型，請升級 Pro 或改用 Qwen3.5-0.8B / Qwen3-0.6B 輕量模型")
+            }
+            return
+        }
         viewModelScope.launch {
             llamaTranslator.cancelCurrentTranslation()
             _uiState.update {
@@ -540,7 +875,8 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
                 )
             }
 
-            val result = llamaTranslator.loadModel(modelFile, LlamaConfig(threads = 4))
+            val familyConfig = LlmModelFamily.fromFileName(modelFile.name).recommendedConfig(threads = 4)
+            val result = llamaTranslator.loadModel(modelFile, familyConfig)
             result.fold(
                 onSuccess = {
                     val models = listLocalLlmModels()
@@ -635,47 +971,135 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun startListening() {
+        val micFlow = audioCaptureManager.captureAudioFlow(
+            getSensitivity = { _uiState.value.micSensitivity },
+            onAudioSourceSelected = { source ->
+                _uiState.update { it.copy(activeAudioSource = source) }
+            },
+            onMeterUpdated = { meter ->
+                _audioMeter.value = meter
+            }
+        )
+        startCapturePipeline(audioFlow = micFlow, isInternalAudio = false)
+    }
+
+    fun startInternalAudioListening(mediaProjection: MediaProjection) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            _uiState.update { it.copy(errorBanner = "手機內部音訊擷取需要 Android 10 (API 29) 以上系統") }
+            MediaProjectionOverlayService.stop(appContext)
+            return
+        }
+        if (_uiState.value.isListening) {
+            audioProducerJob?.cancel()
+            audioProducerJob = null
+        }
+        activeMediaProjection = mediaProjection
+        val internalFlow = audioCaptureManager.captureInternalAudioFlow(
+            mediaProjection = mediaProjection,
+            onAudioSourceSelected = { source ->
+                _uiState.update { it.copy(activeAudioSource = source) }
+            },
+            onMeterUpdated = { meter ->
+                _audioMeter.value = meter
+            }
+        )
+        startCapturePipeline(audioFlow = internalFlow, isInternalAudio = true)
+    }
+
+    private fun startCapturePipeline(
+        audioFlow: Flow<FloatArray>,
+        isInternalAudio: Boolean
+    ) {
         if (_uiState.value.isListening) return
         if (!asrEngine.isInitialized) {
             _uiState.update { it.copy(errorBanner = "ASR 引擎尚未準備完成，請稍候") }
+            if (isInternalAudio) {
+                MediaProjectionOverlayService.stop(appContext)
+            }
             return
         }
 
         asrEngine.resetSession()
+        ttsManager.stop()
+        val isPro = billingManager.state.value.isPro
+        val initialUsed = ProGate.getDailyUsedSeconds(appContext)
+        if (ProGate.hasReachedDailyFreeLimit(initialUsed, isPro)) {
+            _uiState.update {
+                it.copy(
+                    freeSessionRemainingSeconds = 0,
+                    freeLimitReached = true
+                )
+            }
+            if (isInternalAudio) {
+                MediaProjectionOverlayService.stop(appContext)
+            }
+            return
+        }
+
         _uiState.update {
             it.copy(
                 isListening = true,
+                isInternalAudioOverlayActive = isInternalAudio,
                 currentDraftText = "",
+                freeLimitReached = false,
+                freeSessionRemainingSeconds = ProGate.remainingDailyFreeSeconds(initialUsed, isPro),
                 errorBanner = null
             )
+        }
+
+        freeSessionTimerJob?.cancel()
+        if (!isPro) {
+            freeSessionTimerJob = viewModelScope.launch {
+                while (isActive && _uiState.value.isListening) {
+                    delay(1000L)
+                    if (billingManager.state.value.isPro) {
+                        _uiState.update { it.copy(freeSessionRemainingSeconds = null, freeLimitReached = false) }
+                        break
+                    }
+                    val used = ProGate.recordUsageSeconds(appContext, 1)
+                    val remaining = ProGate.remainingDailyFreeSeconds(used, isPro = false)
+                    _uiState.update { it.copy(freeSessionRemainingSeconds = remaining) }
+                    if (ProGate.hasReachedDailyFreeLimit(used, isPro = false)) {
+                        // 免費版每日 10 分鐘累計上限：先更新狀態讓主畫面與懸浮字幕顯示提示，並停止擷取音訊
+                        _uiState.update {
+                            it.copy(
+                                freeSessionRemainingSeconds = 0,
+                                freeLimitReached = true
+                            )
+                        }
+                        stopListening(stopOverlayService = false)
+                        break
+                    }
+                }
+            }
         }
 
         val audioChannel = Channel<FloatArray>(AUDIO_CHANNEL_CAPACITY)
 
         audioProducerJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                audioCaptureManager.captureAudioFlow(
-                    getSensitivity = { _uiState.value.micSensitivity },
-                    onAudioSourceSelected = { source ->
-                        _uiState.update { it.copy(activeAudioSource = source) }
-                    },
-                    onMeterUpdated = { meter ->
-                        _audioMeter.value = meter
-                    }
-                ).collect { chunk ->
+                audioFlow.collect { chunk ->
                     audioChannel.trySend(chunk)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                Log.e(TAG, "Audio capture error", e)
+                Log.e(TAG, "Audio capture error (internal=$isInternalAudio)", e)
                 _audioMeter.value = AudioMeterState()
                 _uiState.update {
                     it.copy(
                         isListening = false,
+                        isInternalAudioOverlayActive = false,
                         isSpeechDetected = false,
-                        errorBanner = "錄音錯誤：${e.message}"
+                        errorBanner = if (isInternalAudio) {
+                            "手機內部音訊擷取錯誤：${e.message}"
+                        } else {
+                            "錄音錯誤：${e.message}"
+                        }
                     )
+                }
+                if (isInternalAudio) {
+                    MediaProjectionOverlayService.stop(appContext)
                 }
             } finally {
                 audioChannel.close()
@@ -737,19 +1161,50 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun stopListening() {
-        if (!_uiState.value.isListening && audioProducerJob == null) return
+    fun stopListening(stopOverlayService: Boolean = true) {
+        freeSessionTimerJob?.cancel()
+        freeSessionTimerJob = null
+        val hadOverlay = _uiState.value.isInternalAudioOverlayActive || FloatingSubtitleBridge.isServiceRunning.value
+        activeMediaProjection = null
         audioProducerJob?.cancel()
         audioProducerJob = null
-        _uiState.update { it.copy(isListening = false) }
+        val isPro = billingManager.state.value.isPro
+        val used = ProGate.getDailyUsedSeconds(appContext)
+        _uiState.update {
+            it.copy(
+                isListening = false,
+                isInternalAudioOverlayActive = false,
+                freeSessionRemainingSeconds = ProGate.remainingDailyFreeSeconds(used, isPro)
+            )
+        }
+        if (stopOverlayService && hadOverlay) {
+            MediaProjectionOverlayService.stop(appContext)
+        }
     }
 
-    private suspend fun stopListeningAndAwait() {
+    private suspend fun stopListeningAndAwait(keepProjectionForResume: Boolean = false) {
+        freeSessionTimerJob?.cancel()
+        freeSessionTimerJob = null
         audioProducerJob?.cancel()
         audioProducerJob = null
         asrConsumerJob?.join()
         asrConsumerJob = null
-        _uiState.update { it.copy(isListening = false, currentDraftText = "") }
+        if (!keepProjectionForResume) {
+            activeMediaProjection = null
+            if (FloatingSubtitleBridge.isServiceRunning.value) {
+                MediaProjectionOverlayService.stop(appContext)
+            }
+        }
+        val isPro = billingManager.state.value.isPro
+        val used = ProGate.getDailyUsedSeconds(appContext)
+        _uiState.update {
+            it.copy(
+                isListening = false,
+                isInternalAudioOverlayActive = keepProjectionForResume && it.isInternalAudioOverlayActive,
+                currentDraftText = "",
+                freeSessionRemainingSeconds = ProGate.remainingDailyFreeSeconds(used, isPro)
+            )
+        }
     }
 
     fun clearSubtitles() {
@@ -845,6 +1300,61 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
                     append(block)
                     writtenCount++
                 }
+            }
+        }
+    }
+
+    /**
+     * 格式化為標準 SubRip (.srt) 字幕檔
+     */
+    fun buildSrtTranscript(
+        selectedIds: Set<Long>? = null,
+        contentOption: ExportContentOption = ExportContentOption.BILINGUAL
+    ): String {
+        val sourceList = _uiState.value.entries.let { list ->
+            if (selectedIds == null) list else list.filter { it.id in selectedIds }
+        }
+        if (sourceList.isEmpty()) return ""
+        val baseMs = sourceList.first().timestampMs
+
+        fun formatSrtTime(ms: Long): String {
+            val clamped = ms.coerceAtLeast(0L)
+            val hours = clamped / 3_600_000L
+            val minutes = (clamped % 3_600_000L) / 60_000L
+            val seconds = (clamped % 60_000L) / 1_000L
+            val millis = clamped % 1_000L
+            return String.format(Locale.US, "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
+        }
+
+        return buildString {
+            var index = 1
+            sourceList.forEachIndexed { i, entry ->
+                val textBody = when (contentOption) {
+                    ExportContentOption.SOURCE_ONLY -> entry.sourceText.trim()
+                    ExportContentOption.TRANSLATION_ONLY -> entry.translatedText.trim()
+                    ExportContentOption.BILINGUAL -> {
+                        if (entry.isRecordOnly || entry.translatedText.isBlank()) {
+                            entry.sourceText.trim()
+                        } else {
+                            "${entry.sourceText.trim()}\n${entry.translatedText.trim()}"
+                        }
+                    }
+                }
+                if (textBody.isBlank()) return@forEachIndexed
+
+                val startOffsetMs = (entry.timestampMs - baseMs).coerceAtLeast(0L)
+                val nextStartMs = sourceList.getOrNull(i + 1)?.let { (it.timestampMs - baseMs).coerceAtLeast(startOffsetMs + 1_500L) }
+                val endOffsetMs = if (nextStartMs != null) {
+                    minOf(nextStartMs - 100L, startOffsetMs + 5_000L).coerceAtLeast(startOffsetMs + 1_200L)
+                } else {
+                    startOffsetMs + 4_000L
+                }
+
+                if (index > 1) append("\n\n")
+                append(index).append("\n")
+                append(formatSrtTime(startOffsetMs)).append(" --> ").append(formatSrtTime(endOffsetMs)).append("\n")
+                append(textBody)
+                index++
             }
         }
     }
@@ -1133,6 +1643,12 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
         return runCatching { SubtitleFontSize.valueOf(raw) }.getOrDefault(SubtitleFontSize.COMPACT)
     }
 
+    private fun loadSavedAudioInputMode(): AudioInputMode {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return AudioInputMode.MICROPHONE
+        val raw = prefs.getString(KEY_AUDIO_INPUT_MODE, null) ?: return AudioInputMode.MICROPHONE
+        return runCatching { AudioInputMode.valueOf(raw) }.getOrDefault(AudioInputMode.MICROPHONE)
+    }
+
     private fun listLocalLlmModels(): List<File> {
         val llmDir = File(appContext.filesDir, LlamaTranslator.DEFAULT_MODEL_DIR)
         if (!llmDir.exists()) return emptyList()
@@ -1164,6 +1680,11 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         super.onCleared()
+        if (FloatingSubtitleBridge.isServiceRunning.value) {
+            MediaProjectionOverlayService.stop(appContext)
+        }
+        activeMediaProjection = null
+        freeSessionTimerJob?.cancel()
         asrSwitchJob?.cancel()
         audioProducerJob?.cancel()
         asrConsumerJob?.cancel()
@@ -1171,5 +1692,7 @@ class SubtitleViewModel(application: Application) : AndroidViewModel(application
         translationQueue.close()
         asrEngine.close()
         llamaTranslator.close()
+        billingManager.release()
+        ttsManager.release()
     }
 }

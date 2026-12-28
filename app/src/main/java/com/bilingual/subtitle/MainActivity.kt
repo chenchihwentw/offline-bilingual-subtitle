@@ -2,15 +2,15 @@ package com.bilingual.subtitle
 
 import android.os.Bundle
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.appcompat.app.AppCompatActivity
 import com.bilingual.subtitle.ui.BilingualSubtitleScreen
 import com.bilingual.subtitle.ui.SubtitleViewModel
 import com.bilingual.subtitle.ui.theme.OfflineBilingualSubtitleTheme
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
 
     private val subtitleViewModel: SubtitleViewModel by viewModels()
 

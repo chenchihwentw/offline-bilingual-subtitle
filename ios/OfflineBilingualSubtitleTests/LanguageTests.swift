@@ -8,7 +8,8 @@ final class LanguageResolverTests: XCTestCase {
             ("zh-Hans-CN", .zhHans), ("zh-Hans", .zhHans), ("zh-CN", .zhHans), ("zh", .zhHans), ("zh-SG", .zhHans),
             ("zh-Hant-TW", .zhHant), ("zh-Hant", .zhHant), ("zh-TW", .zhHant), ("zh-HK", .zhHant), ("zh_Hant_HK", .zhHant),
             ("zh-MO", .zhHant), ("zh-Hans-HK", .zhHans), ("yue-Hant-HK", .zhHant), ("yue-Hans-CN", .zhHans), ("yue", .zhHant),
-            ("en-US", .en), ("en", .en), ("ja-JP", .en), ("fr-FR", .en), ("zu", .en), ("", .en)
+            ("en-US", .en), ("en", .en), ("ja-JP", .ja), ("ja", .ja), ("ko-KR", .ko), ("ko", .ko),
+            ("fr-FR", .zhHant), ("zu", .zhHant), ("", .zhHant)
         ]
         for (identifier, expected) in cases {
             XCTAssertEqual(LanguageResolver.uiLanguage(forIdentifier: identifier), expected, identifier)
@@ -18,7 +19,8 @@ final class LanguageResolverTests: XCTestCase {
     func testSystemUILanguageUsesBundleMatchThenFallsBackToChinese() {
         XCTAssertEqual(LanguageResolver.systemUILanguage(preferredLocalizations: ["zh-Hans"], preferredLanguages: ["zh-Hans-CN"]), .zhHans)
         XCTAssertEqual(LanguageResolver.systemUILanguage(preferredLocalizations: ["zh-Hant"], preferredLanguages: ["zh-Hant-TW"]), .zhHant)
-        XCTAssertEqual(LanguageResolver.systemUILanguage(preferredLocalizations: ["en"], preferredLanguages: ["ja-JP", "zh-Hans"]), .en)
+        XCTAssertEqual(LanguageResolver.systemUILanguage(preferredLocalizations: ["en"], preferredLanguages: ["ja-JP", "zh-Hans"]), .ja)
+        XCTAssertEqual(LanguageResolver.systemUILanguage(preferredLocalizations: ["en"], preferredLanguages: ["ko-KR"]), .ko)
         // iOS 對不到粵語時退回 en，仍應顯示繁中
         XCTAssertEqual(LanguageResolver.systemUILanguage(preferredLocalizations: ["en"], preferredLanguages: ["yue-Hant-HK"]), .zhHant)
     }
@@ -34,7 +36,9 @@ final class LanguageResolverTests: XCTestCase {
         XCTAssertEqual(R.chineseScript(preference: .auto, uiLanguage: .zhHans, systemChinese: .hant), .hans)
         XCTAssertEqual(R.chineseScript(preference: .auto, uiLanguage: .zhHant, systemChinese: .hans), .hant)
         XCTAssertEqual(R.chineseScript(preference: .auto, uiLanguage: .en, systemChinese: .hant), .hant)
-        XCTAssertEqual(R.chineseScript(preference: .auto, uiLanguage: .en, systemChinese: nil), .hans)
+        XCTAssertEqual(R.chineseScript(preference: .auto, uiLanguage: .en, systemChinese: nil), .hant)
+        XCTAssertEqual(R.chineseScript(preference: .auto, uiLanguage: .ja, systemChinese: nil), .hant)
+        XCTAssertEqual(R.chineseScript(preference: .auto, uiLanguage: .ko, systemChinese: .hans), .hans)
         XCTAssertEqual(R.chineseScript(preference: .hant, uiLanguage: .zhHans, systemChinese: .hans), .hant)
         XCTAssertEqual(R.chineseScript(preference: .hans, uiLanguage: .zhHant, systemChinese: .hant), .hans)
     }
@@ -159,42 +163,46 @@ final class ResolvedAsrConfigTests: XCTestCase {
     }
 }
 
-/// 5×5 提示詞與殘留文字偵測
+/// 5×5 三家族提示詞、清理與殘留文字偵測
 final class PromptTests: XCTestCase {
-    func testJapaneseToSimplifiedPromptIsPureSimplified() {
+    func testHyMt2PromptUsesOfficialTemplate() {
         let prompt = LlamaTranslator.buildTranslationPrompt(
             sourceText: "今日はいい天気ですね",
             sourceLanguage: .ja,
-            targetLanguage: .zhCn
+            targetLanguage: .zhTw,
+            modelFamily: .hyMt2
         )
-        XCTAssertTrue(prompt.contains("简体中文"))
-        XCTAssertTrue(prompt.contains("日语"))
-        XCTAssertFalse(prompt.contains("繁體"))
-        XCTAssertTrue(prompt.contains("今日はいい天気ですね\n/no_think"))
-        XCTAssertTrue(prompt.hasSuffix("<|im_start|>assistant\n<think>\n\n</think>\n\n"))
+        XCTAssertTrue(prompt.contains("hy_User"))
+        XCTAssertTrue(prompt.contains("繁体中文（台湾用语）"))
+        XCTAssertTrue(prompt.contains("今日はいい天気ですね"))
     }
 
-    func testJapaneseToTraditionalPromptForbidsKanaLeakage() {
+    func testQwen35PromptUsesStreamTwoShot() {
         let prompt = LlamaTranslator.buildTranslationPrompt(
             sourceText: "大丈夫ですか",
             sourceLanguage: .ja,
-            targetLanguage: .zhTw
+            targetLanguage: .zhTw,
+            modelFamily: .qwen35
         )
-        XCTAssertTrue(prompt.contains("台灣繁體中文"))
-        XCTAssertTrue(prompt.contains("不可殘留任何日文假名"))
-        XCTAssertFalse(prompt.contains("简体"))
+        XCTAssertTrue(prompt.contains("Speech (Japanese): 大丈夫ですか"))
+        XCTAssertTrue(prompt.hasSuffix("<|im_start|>assistant\n<think>\n\n</think>\n\n"))
     }
 
-    func testEnglishTargetUsesCleanEnglishPrompt() {
+    func testQwen3SmallPromptUsesTextTagBoundary() {
         let prompt = LlamaTranslator.buildTranslationPrompt(
             sourceText: "ありがとう",
             sourceLanguage: .ja,
             targetLanguage: .en,
+            modelFamily: .qwen3Small,
             prefillEmptyThink: false
         )
-        XCTAssertTrue(prompt.contains("Translate the Japanese speech directly"))
-        XCTAssertTrue(prompt.contains("Translate the following Japanese into natural English:\nありがとう"))
+        XCTAssertTrue(prompt.contains("<text>ありがとう</text>"))
         XCTAssertFalse(prompt.contains("<think>"))
+    }
+
+    func testCleanFinalTranslationStripsTagsAndMetaPrefix() {
+        XCTAssertEqual(LlamaTranslator.cleanFinalTranslation("<text>翻譯：你好世界</text>"), "你好世界")
+        XCTAssertEqual(LlamaTranslator.cleanFinalTranslation("「好的，沒問題」"), "好的，沒問題")
     }
 
     func testScriptLeakageDetectionAcrossPairs() {
@@ -281,5 +289,39 @@ final class StringsTests: XCTestCase {
         for (label, text) in allTexts(.en) {
             XCTAssertFalse(text.unicodeScalars.contains { (0x3400...0x9FFF).contains($0.value) }, "en.\(label): \(text)")
         }
+    }
+
+    func testJapaneseAndKoreanAreNonEmpty() {
+        for (label, text) in allTexts(.ja) {
+            XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "ja.\(label)")
+        }
+        for (label, text) in allTexts(.ko) {
+            XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "ko.\(label)")
+        }
+    }
+
+    func testProGateRules() throws {
+        // 全功能開放：免費版同樣可匯出與使用任意大模型
+        XCTAssertTrue(ProGate.canExportSubtitleFile(isPro: false))
+        XCTAssertTrue(ProGate.canExportSubtitleFile(isPro: true))
+        XCTAssertFalse(ProGate.isProOnlyModelName("Qwen3-0.6B-Q4_K_M.gguf", sizeBytes: 397_000_000))
+        XCTAssertFalse(ProGate.isProOnlyModelName("Hy-MT2-1.8B-Q3_K_M.gguf", sizeBytes: 951_000_000))
+
+        // 唯一差異：免費版每日累計 10 分鐘（600 秒）上限，Pro 無限
+        XCTAssertFalse(ProGate.hasReachedDailyFreeLimit(usedSeconds: 599, isPro: false))
+        XCTAssertTrue(ProGate.hasReachedDailyFreeLimit(usedSeconds: 600, isPro: false))
+        XCTAssertFalse(ProGate.hasReachedDailyFreeLimit(usedSeconds: 9999, isPro: true))
+        XCTAssertEqual(ProGate.remainingDailyFreeSeconds(usedSeconds: 120, isPro: false), 480)
+        XCTAssertNil(ProGate.remainingDailyFreeSeconds(usedSeconds: 120, isPro: true))
+
+        // 跨日自動重置
+        let suite = "ProGateTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let day1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let day2 = day1.addingTimeInterval(86_400)
+        XCTAssertEqual(ProGate.recordUsageSeconds(180, defaults: defaults, now: day1), 180)
+        XCTAssertEqual(ProGate.getDailyUsedSeconds(defaults: defaults, now: day1), 180)
+        XCTAssertEqual(ProGate.getDailyUsedSeconds(defaults: defaults, now: day2), 0)
     }
 }

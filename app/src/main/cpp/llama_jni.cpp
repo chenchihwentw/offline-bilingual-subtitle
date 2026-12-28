@@ -33,9 +33,42 @@ struct LlamaHandle {
     int32_t n_threads = 4;
     /** 上一次推論已寫入 KV Cache 的 prompt token 前綴，供下句直接複用系統提示詞免重算 */
     std::vector<llama_token> cached_prompt_tokens;
+    /** 額外停止 Token（涵蓋 Hy-MT2 `<｜hy_place▁holder▁no▁2｜>` 與 Qwen `<|im_end|>`，彌補部分 GGUF 未將 EOS 列入 EOG 集合的問題） */
+    std::vector<llama_token> extra_stop_tokens;
     std::atomic<bool> cancel_requested{false};
     std::mutex infer_mutex;
 };
+
+void register_stop_token_if_single(const llama_vocab *vocab, std::vector<llama_token> &out, const char *special_text) {
+    if (vocab == nullptr || special_text == nullptr) return;
+    llama_token tmp[4];
+    const int32_t n = llama_tokenize(
+        vocab,
+        special_text,
+        static_cast<int32_t>(std::strlen(special_text)),
+        tmp,
+        4,
+        /*add_special=*/false,
+        /*parse_special=*/true
+    );
+    if (n == 1 && tmp[0] != LLAMA_TOKEN_NULL) {
+        if (std::find(out.begin(), out.end(), tmp[0]) == out.end()) {
+            out.push_back(tmp[0]);
+        }
+    }
+}
+
+bool is_stop_token(const LlamaHandle *handle, llama_token tok) {
+    if (llama_vocab_is_eog(handle->vocab, tok)) {
+        return true;
+    }
+    const llama_token eos = llama_vocab_eos(handle->vocab);
+    if (eos != LLAMA_TOKEN_NULL && tok == eos) {
+        return true;
+    }
+    return std::find(handle->extra_stop_tokens.begin(), handle->extra_stop_tokens.end(), tok) !=
+        handle->extra_stop_tokens.end();
+}
 
 std::once_flag g_backend_init_flag;
 
@@ -229,7 +262,26 @@ Java_com_bilingual_subtitle_llm_LlamaTranslator_nativeLoadModel(
     handle->n_batch = safe_batch;
     handle->n_threads = safe_threads;
 
-    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Model & context initialized successfully");
+    // 預先解析各模型家族的結束控制 Token（Hy-MT2 / Qwen3 / Qwen3.5）
+    register_stop_token_if_single(
+        handle->vocab,
+        handle->extra_stop_tokens,
+        "<" "\xEF\xBD\x9C" "hy_place" "\xE2\x96\x81" "holder" "\xE2\x96\x81" "no" "\xE2\x96\x81" "2" "\xEF\xBD\x9C" ">"
+    );
+    register_stop_token_if_single(
+        handle->vocab,
+        handle->extra_stop_tokens,
+        "<" "\xEF\xBD\x9C" "hy_place" "\xE2\x96\x81" "holder" "\xE2\x96\x81" "no" "\xE2\x96\x81" "8" "\xEF\xBD\x9C" ">"
+    );
+    register_stop_token_if_single(handle->vocab, handle->extra_stop_tokens, "<|im_end|>");
+    register_stop_token_if_single(handle->vocab, handle->extra_stop_tokens, "<|endoftext|>");
+
+    __android_log_print(
+        ANDROID_LOG_INFO,
+        LOG_TAG,
+        "Model & context initialized successfully (extra_stop_tokens=%zu)",
+        handle->extra_stop_tokens.size()
+    );
     return reinterpret_cast<jlong>(handle);
 }
 
@@ -430,7 +482,7 @@ Java_com_bilingual_subtitle_llm_LlamaTranslator_nativeGenerateStream(
 
         llama_token next_token = llama_sampler_sample(sampler.get(), handle->ctx, -1);
 
-        if (llama_vocab_is_eog(handle->vocab, next_token)) {
+        if (is_stop_token(handle, next_token)) {
             break;
         }
 

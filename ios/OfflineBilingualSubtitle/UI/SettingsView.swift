@@ -1,11 +1,19 @@
 import SwiftUI
 
-/// 設定：語言（App 語言、譯文簡繁）、翻譯偏好、離線模型
+/// 設定：Pro 授權、語言（App 語言、譯文簡繁）、偏好與語音指引、雲端與本機離線模型、關於與開源授權
 struct SettingsView: View {
     @ObservedObject var viewModel: SubtitleViewModel
+    @ObservedObject private var store: StoreManager
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
     @State private var showImporter = false
+    @State private var showPaywall = false
+    @State private var paywallTriggerHint: String?
+
+    init(viewModel: SubtitleViewModel) {
+        self.viewModel = viewModel
+        _store = ObservedObject(wrappedValue: viewModel.store)
+    }
 
     private var s: Strings { settings.strings }
 
@@ -18,6 +26,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                proSection
                 languageSection
                 preferencesSection
                 speechModelsSection
@@ -47,6 +56,62 @@ struct SettingsView: View {
             if case .success(let urls) = result, let url = urls.first {
                 viewModel.importLlmModel(from: url)
             }
+        }
+        .sheet(isPresented: $showPaywall) {
+            PaywallView(
+                store: store,
+                triggerHint: paywallTriggerHint,
+                onDebugResetDailyQuota: {
+                    #if DEBUG
+                    viewModel.resetDebugDailyQuota()
+                    #endif
+                }
+            )
+            .environment(\.locale, settings.uiLanguage.locale)
+        }
+    }
+
+    // MARK: - Pro 一次買斷授權
+
+    private var proSection: some View {
+        Section {
+            Button {
+                store.clearStatusMessage()
+                paywallTriggerHint = nil
+                showPaywall = true
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: store.isPro ? "checkmark.seal.fill" : "star.fill")
+                        .font(.title3)
+                        .foregroundColor(store.isPro ? Theme.okDot : Theme.warning)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(store.isPro ? "paywall.pro_active_title" : "paywall.title")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundColor(Theme.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        if store.isPro {
+                            Text("settings.pro_active_desc")
+                                .font(.caption)
+                                .foregroundColor(Theme.textSecondary)
+                        } else if let price = store.displayPrice {
+                            Text("settings.pro_upgrade_desc_price \(price)")
+                                .font(.caption)
+                                .foregroundColor(Theme.textSecondary)
+                        } else {
+                            Text("settings.pro_upgrade_desc")
+                                .font(.caption)
+                                .foregroundColor(Theme.textSecondary)
+                        }
+                    }
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Theme.textTertiary)
+                }
+                .padding(.vertical, 4)
+            }
+            .listRowBackground(store.isPro ? Theme.okBackground : Theme.card)
         }
     }
 
@@ -158,6 +223,22 @@ struct SettingsView: View {
             }
             .padding(.vertical, 6)
             .listRowBackground(Theme.card)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Label {
+                    Text("settings.tts_title")
+                        .font(.subheadline.weight(.semibold))
+                } icon: {
+                    Image(systemName: "speaker.wave.2.fill")
+                        .foregroundColor(Theme.accent)
+                }
+                Text("settings.tts_voice_guide")
+                    .font(.footnote)
+                    .foregroundColor(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 4)
+            .listRowBackground(Theme.card)
         } header: {
             sectionHeader(s.sectionPreferences)
         }
@@ -170,11 +251,39 @@ struct SettingsView: View {
         case inUse
         case missing
         case tooLarge
+        case proLocked
         case loading
     }
 
     private var speechModelsSection: some View {
         Section {
+            NavigationLink {
+                ModelManagerView(
+                    downloadManager: viewModel.downloadManager,
+                    store: store,
+                    onRequestPaywall: { hint in
+                        store.clearStatusMessage()
+                        paywallTriggerHint = hint
+                        showPaywall = true
+                    }
+                )
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "icloud.and.arrow.down.fill")
+                        .foregroundColor(Theme.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("model.manager_title")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(Theme.textPrimary)
+                        Text("model.manager_subtitle")
+                            .font(.caption)
+                            .foregroundColor(Theme.textSecondary)
+                    }
+                }
+                .padding(.vertical, 3)
+            }
+            .listRowBackground(Theme.card)
+
             let profile = viewModel.memoryProfile
             VStack(alignment: .leading, spacing: 4) {
                 if profile.appMemoryBudgetBytes > 0 {
@@ -231,6 +340,19 @@ struct SettingsView: View {
 
     private var helpSection: some View {
         Section {
+            NavigationLink {
+                LicensesView()
+            } label: {
+                Label {
+                    Text("licenses.title")
+                        .foregroundColor(Theme.textPrimary)
+                } icon: {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .foregroundColor(Theme.accent)
+                }
+            }
+            .listRowBackground(Theme.card)
+
             DisclosureGroup(s.howToAddModels) {
                 Text(s.howToAddModelsBody(filesRoot))
                     .font(.footnote)
@@ -284,11 +406,14 @@ struct SettingsView: View {
     private func llmRow(_ url: URL) -> some View {
         let name = url.lastPathComponent
         let fits = viewModel.canLoadLlmModel(url)
+        let proLocked = viewModel.isLlmLockedByPro(url)
         let badge: Badge
         switch viewModel.llmStatus {
         case .loading(let model) where model == name: badge = .loading
         default:
-            if name == viewModel.activeLlmModelName {
+            if proLocked {
+                badge = .proLocked
+            } else if name == viewModel.activeLlmModelName {
                 badge = .inUse
             } else {
                 badge = fits ? .ready : .tooLarge
@@ -296,13 +421,22 @@ struct SettingsView: View {
         }
         let size = DeviceMemoryProfile.gbText(ModelStorageManager.shared.fileSize(of: url))
         return Button {
-            Task { await viewModel.loadLlmModel(at: url) }
+            if proLocked {
+                store.clearStatusMessage()
+                paywallTriggerHint = String(
+                    localized: "paywall.trigger_pro_model",
+                    defaultValue: "此為 Pro 專屬進階大模型，升級一次買斷即可切換使用。"
+                )
+                showPaywall = true
+            } else {
+                Task { await viewModel.loadLlmModel(at: url) }
+            }
         } label: {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundColor(fits ? Theme.textPrimary : Theme.textSecondary)
+                        .foregroundColor((fits && !proLocked) ? Theme.textPrimary : Theme.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text(size)
@@ -314,7 +448,7 @@ struct SettingsView: View {
             }
             .padding(.vertical, 2)
         }
-        .disabled(!fits || badge == .inUse || badge == .loading)
+        .disabled((!fits && !proLocked) || badge == .inUse || badge == .loading)
         .listRowBackground(Theme.card)
         .accessibilityElement(children: .combine)
     }
@@ -333,6 +467,8 @@ struct SettingsView: View {
             StatusBadge(text: s.statusMissing, foreground: Theme.textSecondary, background: Theme.inset)
         case .tooLarge:
             StatusBadge(text: s.statusTooLarge, foreground: Theme.warning, background: Theme.warning.opacity(0.14))
+        case .proLocked:
+            StatusBadge(text: "PRO", foreground: Theme.warning, background: Theme.warning.opacity(0.16))
         }
     }
 }
@@ -365,9 +501,11 @@ struct LanguagePickerView: View {
                 row(.system, title: s.followSystem,
                     subtitle: s.phoneIsSetTo(settings.systemUILanguage.endonym),
                     locale: settings.uiLanguage.locale)
-                row(.zhHans, title: UILanguage.zhHans.endonym, subtitle: nil, locale: UILanguage.zhHans.locale)
                 row(.zhHant, title: UILanguage.zhHant.endonym, subtitle: nil, locale: UILanguage.zhHant.locale)
+                row(.zhHans, title: UILanguage.zhHans.endonym, subtitle: nil, locale: UILanguage.zhHans.locale)
                 row(.en, title: UILanguage.en.endonym, subtitle: nil, locale: UILanguage.en.locale)
+                row(.ja, title: UILanguage.ja.endonym, subtitle: nil, locale: UILanguage.ja.locale)
+                row(.ko, title: UILanguage.ko.endonym, subtitle: nil, locale: UILanguage.ko.locale)
             } footer: {
                 Text(s.appLanguageFooter)
             }

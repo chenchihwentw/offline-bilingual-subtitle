@@ -1,10 +1,16 @@
 package com.bilingual.subtitle.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -34,23 +40,27 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.ArrowForward
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
@@ -71,6 +81,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -92,23 +104,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.bilingual.subtitle.R
+import com.bilingual.subtitle.audio.AudioInputMode
 import com.bilingual.subtitle.audio.AudioMeterState
+import com.bilingual.subtitle.billing.ProGate
 import com.bilingual.subtitle.model.MicSensitivity
 import com.bilingual.subtitle.model.SourceLanguageOption
 import com.bilingual.subtitle.model.SubtitleEntry
 import com.bilingual.subtitle.model.SubtitleFontSize
 import com.bilingual.subtitle.model.TargetLanguage
+import com.bilingual.subtitle.overlay.MediaProjectionOverlayService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -137,6 +153,9 @@ fun BilingualSubtitleScreen(
     viewModel: SubtitleViewModel
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val billingState by viewModel.billingState.collectAsState()
+    val modelManagerState by viewModel.modelManagerState.collectAsState()
+    val isSpeaking by viewModel.isSpeaking.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -144,6 +163,11 @@ fun BilingualSubtitleScreen(
 
     var showModelDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
+    var showPaywallDialog by remember { mutableStateOf(false) }
+    var paywallTriggerHint by remember { mutableStateOf<String?>(null) }
+    var showLicensesDialog by remember { mutableStateOf(false) }
+    var fullScreenEntryId by remember { mutableStateOf<Long?>(null) }
+    var editingEntryId by remember { mutableStateOf<Long?>(null) }
     var autoScrollEnabled by remember { mutableStateOf(true) }
 
     // 多選模式（供選擇性複製與選擇性匯出）
@@ -152,8 +176,26 @@ fun BilingualSubtitleScreen(
 
     // 匯出設定暫存（供系統檔案選擇器回調使用）
     var pendingExportText by remember { mutableStateOf("") }
+    var pendingExportFormat by remember { mutableStateOf(ExportFileFormat.TXT) }
 
-    // 若清單被清空，自動退出多選模式
+    LaunchedEffect(showModelDialog) {
+        if (showModelDialog) {
+            viewModel.refreshRemoteModelCatalog()
+        }
+    }
+
+    fun openPaywall(hint: String? = null) {
+        viewModel.clearBillingStatusMessage()
+        paywallTriggerHint = hint
+        showPaywallDialog = true
+    }
+
+    // 若清單被清空，自動退出多選模式；開始收音時關閉編輯視窗
+    LaunchedEffect(uiState.isListening) {
+        if (uiState.isListening) {
+            editingEntryId = null
+        }
+    }
     LaunchedEffect(uiState.entries.size) {
         if (uiState.entries.isEmpty()) {
             isSelectionMode = false
@@ -166,7 +208,7 @@ fun BilingualSubtitleScreen(
 
     fun copyToClipboard(text: String, toastMessage: String) {
         if (text.isBlank()) {
-            scope.launch { snackbarHostState.showSnackbar("沒有可複製的內容") }
+            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.main_snack_no_copy)) }
             return
         }
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -181,7 +223,101 @@ fun BilingualSubtitleScreen(
             viewModel.startListening()
         } else {
             scope.launch {
-                snackbarHostState.showSnackbar("需要麥克風權限才能進行離線即時字幕辨識")
+                snackbarHostState.showSnackbar(context.getString(R.string.main_snack_mic_permission))
+            }
+        }
+    }
+
+    val mediaProjectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            MediaProjectionOverlayService.start(context, result.resultCode, data)
+            // 啟動懸浮字幕後自動退回背景，讓畫面上僅保留浮動雙語字幕條
+            (context as? Activity)?.moveTaskToBack(true)
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.overlay_snack_capture_canceled))
+            }
+        }
+    }
+
+    fun launchMediaProjectionPrompt() {
+        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        if (mgr == null) {
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.overlay_error_start_failed))
+            }
+            return
+        }
+        mediaProjectionLauncher.launch(mgr.createScreenCaptureIntent())
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // 不論是否允許通知，仍繼續啟動內錄懸浮字幕
+        launchMediaProjectionPrompt()
+    }
+
+    val overlayPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { _ ->
+        if (Settings.canDrawOverlays(context)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                launchMediaProjectionPrompt()
+            }
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.overlay_snack_need_permission))
+            }
+        }
+    }
+
+    fun startCurrentAudioMode() {
+        if (!viewModel.hasDailyFreeQuotaRemaining()) {
+            openPaywall(context.getString(R.string.paywall_trigger_limit))
+            return
+        }
+        if (uiState.audioInputMode == AudioInputMode.INTERNAL_AUDIO) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(context.getString(R.string.overlay_snack_need_android10))
+                }
+                return
+            }
+            if (!Settings.canDrawOverlays(context)) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(context.getString(R.string.overlay_snack_grant_overlay))
+                }
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}")
+                )
+                overlayPermissionLauncher.launch(intent)
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+            launchMediaProjectionPrompt()
+        } else {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                viewModel.startListening()
+            } else {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
     }
@@ -194,28 +330,36 @@ fun BilingualSubtitleScreen(
         }
     }
 
-    val exportTranscriptLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/plain")
-    ) { uri ->
-        if (uri != null) {
-            val content = pendingExportText
-            scope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(content.toByteArray(Charsets.UTF_8))
-                            out.flush()
-                        } ?: error("無法開啟輸出檔案")
-                    }.isSuccess
-                }
-                snackbarHostState.showSnackbar(
-                    if (ok) "已匯出逐字稿 (.txt)" else "匯出逐字稿失敗"
-                )
+    fun writePendingExportToUri(uri: android.net.Uri?, format: ExportFileFormat) {
+        if (uri == null) return
+        val content = pendingExportText
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(content.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: error("Cannot open output stream")
+                }.isSuccess
             }
+            snackbarHostState.showSnackbar(
+                if (ok) context.getString(R.string.main_snack_exported, format.extension)
+                else context.getString(R.string.main_snack_export_failed)
+            )
         }
     }
 
-    val totalListItems = uiState.entries.size + if (uiState.currentDraftText.isNotBlank()) 1 else 0
+    val exportTxtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri -> writePendingExportToUri(uri, ExportFileFormat.TXT) }
+
+    val exportSrtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-subrip")
+    ) { uri -> writePendingExportToUri(uri, ExportFileFormat.SRT) }
+
+    val showLiveDraftCard = uiState.currentDraftText.isNotBlank() ||
+        (uiState.isListening && uiState.isSpeechDetected)
+    val totalListItems = uiState.entries.size + if (showLiveDraftCard) 1 else 0
     val bottomAnchorIndex = totalListItems
 
     val isAtBottom by remember {
@@ -277,7 +421,7 @@ fun BilingualSubtitleScreen(
                                 contentOption = if (uiState.isRecordOnly) ExportContentOption.SOURCE_ONLY else ExportContentOption.BILINGUAL,
                                 includeTimestamps = true
                             )
-                            copyToClipboard(text, "已複製已選取的 ${ids.size} 句內容")
+                            copyToClipboard(text, context.getString(R.string.main_snack_copied_selected, ids.size))
                         },
                         onOpenExportSelected = {
                             showExportDialog = true
@@ -298,7 +442,7 @@ fun BilingualSubtitleScreen(
                                 contentOption = if (uiState.isRecordOnly) ExportContentOption.SOURCE_ONLY else ExportContentOption.BILINGUAL,
                                 includeTimestamps = true
                             )
-                            copyToClipboard(text, "已複製全部逐字稿（共 ${uiState.entries.size} 句）")
+                            copyToClipboard(text, context.getString(R.string.main_snack_copied_all, uiState.entries.size))
                         },
                         onExportTranscript = {
                             showExportDialog = true
@@ -322,20 +466,13 @@ fun BilingualSubtitleScreen(
             BottomControlBar(
                 uiState = uiState,
                 audioMeterFlow = viewModel.audioMeter,
+                onSelectAudioInputMode = { viewModel.setAudioInputMode(it) },
                 onCycleSensitivity = { viewModel.cycleMicSensitivity() },
                 onToggleListening = {
                     if (uiState.isListening) {
                         viewModel.stopListening()
                     } else {
-                        val granted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (granted) {
-                            viewModel.startListening()
-                        } else {
-                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
+                        startCurrentAudioMode()
                     }
                 }
             )
@@ -349,7 +486,10 @@ fun BilingualSubtitleScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 EngineStatusBanner(
                     uiState = uiState,
-                    onImportModelClick = { importModelLauncher.launch(arrayOf("*/*")) },
+                    onOpenModelManager = { showModelDialog = true },
+                    onRestartListening = { startCurrentAudioMode() },
+                    onOpenPaywall = { hint -> openPaywall(hint) },
+                    onDismissFreeLimit = { viewModel.dismissFreeLimitNotice() },
                     onRetryInit = { viewModel.initializeEngines() },
                     onDismissError = { viewModel.dismissErrorBanner() }
                 )
@@ -385,6 +525,7 @@ fun BilingualSubtitleScreen(
                                 showLanguageBadge = uiState.effectiveBidirectional ||
                                     uiState.sourceLanguage == SourceLanguageOption.AUTO ||
                                     entry.isRecordOnly,
+                                canEditSource = !uiState.isListening && !isSelectionMode,
                                 isSelectionMode = isSelectionMode,
                                 isSelected = isSelected,
                                 onToggleSelect = {
@@ -394,17 +535,28 @@ fun BilingualSubtitleScreen(
                                         selectedIds + entry.id
                                     }
                                 },
+                                onEditSource = {
+                                    editingEntryId = entry.id
+                                },
+                                onOpenFullScreen = {
+                                    fullScreenEntryId = entry.id
+                                },
                                 onCopyEntry = {
-                                    copyToClipboard(viewModel.formatSingleEntry(entry), "已複製該句內容")
+                                    copyToClipboard(
+                                        viewModel.formatSingleEntry(entry),
+                                        context.getString(R.string.main_snack_copied_single)
+                                    )
                                 },
                                 onRetryTranslation = { viewModel.retryTranslation(entry.id) }
                             )
                         }
 
-                        if (uiState.currentDraftText.isNotBlank()) {
+                        if (showLiveDraftCard) {
                             item(key = "live_draft_source") {
                                 LiveDraftSubtitleItem(
-                                    draftText = uiState.currentDraftText,
+                                    draftText = uiState.currentDraftText.ifBlank {
+                                        stringResource(R.string.main_draft_recognizing)
+                                    },
                                     fontSize = uiState.fontSize
                                 )
                             }
@@ -446,16 +598,18 @@ fun BilingualSubtitleScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.ArrowDownward,
-                            contentDescription = "回到底部",
+                            contentDescription = stringResource(R.string.main_jump_to_latest),
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "回到底部",
+                            text = stringResource(R.string.main_jump_to_latest),
                             color = MaterialTheme.colorScheme.onPrimary,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -464,11 +618,20 @@ fun BilingualSubtitleScreen(
     }
 
     if (showModelDialog) {
-        ModelManagerDialog(
+        SettingsAndModelManagerDialog(
             uiState = uiState,
+            isPro = billingState.isPro,
+            displayPrice = billingState.displayPrice,
+            modelManagerState = modelManagerState,
             onDismiss = { showModelDialog = false },
+            onOpenPaywall = { hint -> openPaywall(hint) },
+            onOpenLicenses = { showLicensesDialog = true },
             onSelectSensitivity = { viewModel.setMicSensitivity(it) },
             onSelectFontSize = { viewModel.setFontSize(it) },
+            onRefreshCatalog = { viewModel.refreshRemoteModelCatalog() },
+            onStartOrResumeDownload = { desc -> viewModel.startOrResumeModelDownload(desc) },
+            onPauseDownload = { id -> viewModel.pauseModelDownload(id) },
+            onDeleteDownloadedModel = { desc -> viewModel.deleteDownloadedModel(desc) },
             onSelectLlmModel = { file ->
                 showModelDialog = false
                 viewModel.loadLlmModel(file)
@@ -476,8 +639,89 @@ fun BilingualSubtitleScreen(
             onImportNewModel = {
                 showModelDialog = false
                 importModelLauncher.launch(arrayOf("*/*"))
+            },
+            onRescanLocalModels = {
+                viewModel.rescanAllModels()
+                scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.main_snack_rescanned)) }
             }
         )
+    }
+
+    if (showPaywallDialog) {
+        PaywallDialog(
+            billingState = billingState,
+            triggerHint = paywallTriggerHint,
+            onPurchaseClick = {
+                val activity = context as? Activity
+                if (activity != null) {
+                    viewModel.launchProPurchase(activity)
+                }
+            },
+            onRestoreClick = { viewModel.restoreProPurchases() },
+            onDebugTogglePro = { enabled -> viewModel.setDebugProOverride(enabled) },
+            onDebugResetDailyQuota = { viewModel.resetDebugDailyQuota() },
+            onDismiss = { showPaywallDialog = false }
+        )
+    }
+
+    if (showLicensesDialog) {
+        LicensesDialog(
+            onDismiss = { showLicensesDialog = false }
+        )
+    }
+
+    fullScreenEntryId?.let { targetId ->
+        val activeEntry = uiState.entries.firstOrNull { it.id == targetId }
+        if (activeEntry != null) {
+            FullScreenTranslationDialog(
+                entry = activeEntry,
+                isSpeaking = isSpeaking,
+                onSpeak = { viewModel.speakEntry(activeEntry) },
+                onStopSpeaking = { viewModel.stopSpeaking() },
+                onOpenModelManager = {
+                    fullScreenEntryId = null
+                    showModelDialog = true
+                },
+                onDismiss = { fullScreenEntryId = null }
+            )
+        } else {
+            fullScreenEntryId = null
+        }
+    }
+
+    editingEntryId?.let { targetId ->
+        val editEntry = uiState.entries.firstOrNull { it.id == targetId }
+        if (editEntry != null && !uiState.isListening) {
+            val llmReady = uiState.llmState is EngineLoadState.Ready
+            EditSubtitleSourceDialog(
+                entry = editEntry,
+                canRetranslate = llmReady && !editEntry.isRecordOnly,
+                onDismiss = { editingEntryId = null },
+                onSave = { newText, retranslate ->
+                    editingEntryId = null
+                    val updated = viewModel.updateEntrySourceText(
+                        entryId = editEntry.id,
+                        newSourceText = newText,
+                        retranslate = retranslate
+                    )
+                    if (updated) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                context.getString(
+                                    if (retranslate && llmReady && !editEntry.isRecordOnly) {
+                                        R.string.main_snack_edited_retranslating
+                                    } else {
+                                        R.string.main_snack_edited_saved
+                                    }
+                                )
+                            )
+                        }
+                    }
+                }
+            )
+        } else {
+            editingEntryId = null
+        }
     }
 
     if (showExportDialog) {
@@ -485,6 +729,7 @@ fun BilingualSubtitleScreen(
             totalCount = uiState.entries.size,
             selectedCount = if (isSelectionMode) selectedIds.size else 0,
             isSelectionMode = isSelectionMode,
+            isPro = ProGate.canExportSubtitleFile(billingState.isPro),
             defaultContentOption = if (uiState.isRecordOnly) {
                 ExportContentOption.SOURCE_ONLY
             } else {
@@ -506,24 +751,44 @@ fun BilingualSubtitleScreen(
                     contentOption = contentOption,
                     includeTimestamps = includeTimestamps
                 )
-                val countLabel = if (useSelectedOnly) "已選 ${selectedIds.size} 句" else "全部 ${uiState.entries.size} 句"
-                copyToClipboard(text, "已複製（$countLabel · ${contentOption.label}）")
-            },
-            onExportFile = { useSelectedOnly, contentOption, includeTimestamps ->
-                showExportDialog = false
-                val ids = if (useSelectedOnly) selectedIds else null
-                val text = viewModel.buildFormattedTranscript(
-                    selectedIds = ids,
-                    contentOption = contentOption,
-                    includeTimestamps = includeTimestamps
-                )
-                if (text.isBlank()) {
-                    scope.launch { snackbarHostState.showSnackbar("沒有可匯出的內容") }
+                val toastMsg = if (useSelectedOnly) {
+                    context.getString(R.string.main_snack_copied_selected, selectedIds.size)
                 } else {
-                    pendingExportText = text
-                    val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                    val prefix = if (contentOption == ExportContentOption.SOURCE_ONLY) "transcript" else "bilingual_subtitle"
-                    exportTranscriptLauncher.launch("${prefix}_$timestamp.txt")
+                    context.getString(R.string.main_snack_copied_all, uiState.entries.size)
+                }
+                copyToClipboard(text, toastMsg)
+            },
+            onExportFile = { useSelectedOnly, contentOption, includeTimestamps, format ->
+                if (!ProGate.canExportSubtitleFile(billingState.isPro)) {
+                    showExportDialog = false
+                    openPaywall(context.getString(R.string.paywall_trigger_export))
+                } else {
+                    showExportDialog = false
+                    val ids = if (useSelectedOnly) selectedIds else null
+                    val text = when (format) {
+                        ExportFileFormat.TXT -> viewModel.buildFormattedTranscript(
+                            selectedIds = ids,
+                            contentOption = contentOption,
+                            includeTimestamps = includeTimestamps
+                        )
+                        ExportFileFormat.SRT -> viewModel.buildSrtTranscript(
+                            selectedIds = ids,
+                            contentOption = contentOption
+                        )
+                    }
+                    if (text.isBlank()) {
+                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.main_snack_no_export)) }
+                    } else {
+                        pendingExportText = text
+                        pendingExportFormat = format
+                        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                        val prefix = if (contentOption == ExportContentOption.SOURCE_ONLY) "transcript" else "bilingual_subtitle"
+                        val fileName = "${prefix}_$timestamp.${format.extension}"
+                        when (format) {
+                            ExportFileFormat.TXT -> exportTxtLauncher.launch(fileName)
+                            ExportFileFormat.SRT -> exportSrtLauncher.launch(fileName)
+                        }
+                    }
                 }
             }
         )
@@ -569,7 +834,7 @@ private fun LanguageSelectorBar(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = uiState.sourceLanguage.shortLabel,
+                                text = uiState.sourceLanguage.localizedShortLabel(),
                                 color = Color(0xFFE2E8F0),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -579,7 +844,7 @@ private fun LanguageSelectorBar(
                             )
                             Icon(
                                 imageVector = Icons.Default.ArrowDropDown,
-                                contentDescription = "選擇來源語言",
+                                contentDescription = stringResource(R.string.lang_picker_source_cd),
                                 tint = Color(0xFF94A3B8),
                                 modifier = Modifier.size(18.dp)
                             )
@@ -594,11 +859,13 @@ private fun LanguageSelectorBar(
                         SourceLanguageOption.entries.forEach { option ->
                             val available = uiState.isSourceAvailable(option)
                             val selected = uiState.sourceLanguage == option
+                            val optionLabel = option.localizedShortLabel()
                             DropdownMenuItem(
                                 text = {
                                     Column {
                                         Text(
-                                            text = if (available) option.shortLabel else "${option.shortLabel}（缺模型）",
+                                            text = if (available) optionLabel
+                                            else stringResource(R.string.main_missing_model_suffix, optionLabel),
                                             color = when {
                                                 selected -> Color(0xFF7DD3FC)
                                                 available -> Color.White
@@ -608,7 +875,7 @@ private fun LanguageSelectorBar(
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                                         )
                                         Text(
-                                            text = option.description,
+                                            text = option.localizedDescription(),
                                             color = Color(0xFF8C97A8),
                                             fontSize = 10.sp
                                         )
@@ -643,8 +910,8 @@ private fun LanguageSelectorBar(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = if (bidiActive) Icons.Default.SwapHoriz else Icons.Default.ArrowForward,
-                            contentDescription = if (bidiActive) "雙向互譯開啟" else "單向翻譯",
+                            imageVector = if (bidiActive) Icons.Default.SwapHoriz else Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = stringResource(R.string.main_bidirectional_badge),
                             tint = when {
                                 uiState.isRecordOnly -> Color(0xFF475569)
                                 bidiActive -> Color(0xFF7DD3FC)
@@ -655,10 +922,12 @@ private fun LanguageSelectorBar(
                         if (bidiActive) {
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = "雙向",
+                                text = stringResource(R.string.main_bidirectional_badge),
                                 color = Color(0xFF7DD3FC),
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -683,7 +952,7 @@ private fun LanguageSelectorBar(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = uiState.targetLanguage.shortCode,
+                                text = uiState.targetLanguage.localizedShortCode(),
                                 color = accent,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -693,7 +962,7 @@ private fun LanguageSelectorBar(
                             )
                             Icon(
                                 imageVector = Icons.Default.ArrowDropDown,
-                                contentDescription = "選擇目標譯文",
+                                contentDescription = stringResource(R.string.lang_picker_target_cd),
                                 tint = Color(0xFF94A3B8),
                                 modifier = Modifier.size(18.dp)
                             )
@@ -710,7 +979,7 @@ private fun LanguageSelectorBar(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = target.shortLabel,
+                                        text = target.localizedShortLabel(),
                                         color = if (selected) targetAccentColor(target) else Color.White,
                                         fontSize = 13.sp,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
@@ -736,10 +1005,14 @@ private fun LanguageSelectorBar(
                     )
                 ) {
                     Text(
-                        text = if (uiState.isRecordOnly) "純記錄 ✓" else "純記錄",
+                        text = stringResource(
+                            if (uiState.isRecordOnly) R.string.main_record_only_active else R.string.main_record_only
+                        ),
                         color = if (uiState.isRecordOnly) Color(0xFFA7F3D0) else Color(0xFF94A3B8),
                         fontSize = 11.sp,
                         fontWeight = if (uiState.isRecordOnly) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
                     )
                 }
@@ -778,10 +1051,12 @@ private fun SelectionActionTopBar(
                     )
                 }
                 Text(
-                    text = "已選 $selectedCount / $totalCount 句",
+                    text = stringResource(R.string.main_selected_count, selectedCount, totalCount),
                     color = Color.White,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(onClick = onToggleSelectAll, modifier = Modifier.size(38.dp)) {
@@ -845,29 +1120,38 @@ private fun SubtitleTopBar(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "離線即時雙語字幕",
+                        text = stringResource(R.string.main_title),
                         color = Color.White,
                         fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    val recordOnlyStatus = stringResource(R.string.main_record_only_status)
+                    val llmLoadingStatus = stringResource(R.string.main_llm_loading)
+                    val llmMissingStatus = stringResource(R.string.main_llm_missing)
+                    val llmErrorStatus = stringResource(R.string.main_llm_error)
+                    val preparingStatus = stringResource(R.string.main_preparing)
+                    val pendingStatus = if (!uiState.isRecordOnly && uiState.pendingTranslationCount > 1) {
+                        stringResource(R.string.main_pending_translations, uiState.pendingTranslationCount)
+                    } else null
                     val subtitleInfo = buildString {
                         if (uiState.isRecordOnly) {
-                            append("純記錄模式（不耗翻譯算力）")
+                            append(recordOnlyStatus)
                         } else {
                             append(
                                 when (val llm = uiState.llmState) {
                                     is EngineLoadState.Ready -> llm.detail
-                                    is EngineLoadState.Loading -> "LLM 載入中"
-                                    is EngineLoadState.MissingModel -> "尚未匯入 LLM 模型"
-                                    is EngineLoadState.Error -> "LLM 錯誤"
-                                    EngineLoadState.Idle -> "準備中"
+                                    is EngineLoadState.Loading -> llmLoadingStatus
+                                    is EngineLoadState.MissingModel -> llmMissingStatus
+                                    is EngineLoadState.Error -> llmErrorStatus
+                                    EngineLoadState.Idle -> preparingStatus
                                 }
                             )
                         }
-                        if (!uiState.isRecordOnly && uiState.pendingTranslationCount > 1) {
-                            append(" · 待譯 ")
-                            append(uiState.pendingTranslationCount)
-                            append(" 句")
+                        if (pendingStatus != null) {
+                            append(" · ")
+                            append(pendingStatus)
                         }
                         uiState.activeAudioSource?.let { src ->
                             append(" · ")
@@ -884,16 +1168,24 @@ private fun SubtitleTopBar(
                 }
 
                 // 一鍵切換字幕字號（小 / 中 / 大）
+                val fontShortLabel = stringResource(
+                    when (uiState.fontSize) {
+                        SubtitleFontSize.COMPACT -> R.string.font_compact
+                        SubtitleFontSize.MEDIUM -> R.string.font_standard
+                        SubtitleFontSize.LARGE -> R.string.font_large
+                    }
+                )
                 Surface(
                     onClick = onCycleFontSize,
                     shape = RoundedCornerShape(8.dp),
                     color = Color(0xFF1B2333)
                 ) {
                     Text(
-                        text = "字${uiState.fontSize.shortLabel}",
+                        text = stringResource(R.string.main_font_size_btn, fontShortLabel),
                         color = Color(0xFFCBD5E1),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
                     )
                 }
@@ -963,7 +1255,10 @@ private fun SubtitleTopBar(
 @Composable
 private fun EngineStatusBanner(
     uiState: SubtitleUiState,
-    onImportModelClick: () -> Unit,
+    onOpenModelManager: () -> Unit,
+    onRestartListening: () -> Unit,
+    onOpenPaywall: (String?) -> Unit,
+    onDismissFreeLimit: () -> Unit,
     onRetryInit: () -> Unit,
     onDismissError: () -> Unit
 ) {
@@ -973,16 +1268,83 @@ private fun EngineStatusBanner(
             .padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (uiState.freeLimitReached) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF282012)),
+                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = Color(0xFFFBBF24),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.paywall_free_limit_banner),
+                            color = Color(0xFFFDE68A),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onDismissFreeLimit, modifier = Modifier.size(24.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.common_close),
+                                tint = Color(0xFFD6B97A),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val triggerLimitMsg = stringResource(R.string.paywall_trigger_limit)
+                        Button(
+                            onClick = { onOpenPaywall(triggerLimitMsg) },
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF38BDF8),
+                                contentColor = Color(0xFF0B0F17)
+                            )
+                        ) {
+                            Text(
+                                text = stringResource(R.string.paywall_upgrade_btn),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         if (uiState.asrState is EngineLoadState.Loading) {
             StatusProgressCard(
-                title = "第一階段 ASR 準備中",
+                title = stringResource(R.string.main_banner_asr_loading),
                 message = uiState.asrState.message,
                 progress = uiState.asrState.progress
             )
         } else if (uiState.asrState is EngineLoadState.Error) {
             ErrorActionCard(
                 message = uiState.asrState.message,
-                actionLabel = "重試",
+                actionLabel = stringResource(R.string.common_retry),
                 onAction = onRetryInit
             )
         }
@@ -992,7 +1354,7 @@ private fun EngineStatusBanner(
             when (val llm = uiState.llmState) {
                 is EngineLoadState.Loading -> {
                     StatusProgressCard(
-                        title = "第二階段 LLM 翻譯引擎準備中",
+                        title = stringResource(R.string.main_banner_llm_loading),
                         message = llm.message,
                         progress = llm.progress
                     )
@@ -1013,20 +1375,20 @@ private fun EngineStatusBanner(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "尚未載入本地翻譯模型 (.gguf)",
+                                    text = stringResource(R.string.main_banner_llm_missing_title),
                                     color = Color(0xFFFBBF24),
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 13.sp
                                 )
                                 Text(
-                                    text = "可點擊匯入模型啟用翻譯，或切至「純記錄」模式直接語音轉文字",
+                                    text = stringResource(R.string.main_banner_llm_missing_desc),
                                     color = Color(0xFFB6C2D2),
                                     fontSize = 11.sp
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Button(
-                                onClick = onImportModelClick,
+                                onClick = onOpenModelManager,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Icon(
@@ -1035,7 +1397,12 @@ private fun EngineStatusBanner(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("匯入", fontSize = 12.sp)
+                                Text(
+                                    text = stringResource(R.string.main_banner_model_manager),
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -1043,8 +1410,8 @@ private fun EngineStatusBanner(
                 is EngineLoadState.Error -> {
                     ErrorActionCard(
                         message = llm.message,
-                        actionLabel = "匯入模型",
-                        onAction = onImportModelClick
+                        actionLabel = stringResource(R.string.main_banner_model_manager),
+                        onAction = onOpenModelManager
                     )
                 }
                 else -> Unit
@@ -1054,7 +1421,7 @@ private fun EngineStatusBanner(
         uiState.errorBanner?.let { banner ->
             ErrorActionCard(
                 message = banner,
-                actionLabel = "關閉",
+                actionLabel = stringResource(R.string.common_close),
                 onAction = onDismissError
             )
         }
@@ -1146,9 +1513,12 @@ private fun FinalizedSubtitleItem(
     llmReady: Boolean,
     llmLoading: Boolean,
     showLanguageBadge: Boolean,
+    canEditSource: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
     onToggleSelect: () -> Unit,
+    onEditSource: () -> Unit,
+    onOpenFullScreen: () -> Unit,
     onCopyEntry: () -> Unit,
     onRetryTranslation: () -> Unit
 ) {
@@ -1160,13 +1530,13 @@ private fun FinalizedSubtitleItem(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .then(
+            .clickable {
                 if (isSelectionMode) {
-                    Modifier.clickable { onToggleSelect() }
+                    onToggleSelect()
                 } else {
-                    Modifier
+                    onOpenFullScreen()
                 }
-            ),
+            },
         colors = CardDefaults.cardColors(
             containerColor = if (isSelectionMode && isSelected) CardSelectedSurfaceColor else CardSurfaceColor
         ),
@@ -1198,7 +1568,7 @@ private fun FinalizedSubtitleItem(
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                // 頂部小標列：語種標籤＋時間戳＋單句快捷操作（複製／純記錄補翻）
+                // 頂部小標列：語種標籤＋時間戳＋單句快捷操作（全屏放大／複製／純記錄補翻）
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -1209,7 +1579,7 @@ private fun FinalizedSubtitleItem(
                             color = translationColor.copy(alpha = 0.14f)
                         ) {
                             Text(
-                                text = entry.directionBadge,
+                                text = entry.localizedDirectionBadge(),
                                 color = translationColor,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -1226,6 +1596,20 @@ private fun FinalizedSubtitleItem(
                     )
 
                     if (!isSelectionMode) {
+                        // 停止收音後可編輯 ASR 辨識出的原文並重新翻譯
+                        if (canEditSource) {
+                            IconButton(
+                                onClick = onEditSource,
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = stringResource(R.string.edit_source_title),
+                                    tint = Color(0xFF7DD3FC),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
                         // 純記錄卡片若已載入 LLM，可隨時按一下補翻單句
                         if (entry.isRecordOnly && llmReady && !entry.isTranslating) {
                             IconButton(
@@ -1239,6 +1623,17 @@ private fun FinalizedSubtitleItem(
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
+                        }
+                        IconButton(
+                            onClick = onOpenFullScreen,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInFull,
+                                contentDescription = "全屏放大給對方看",
+                                tint = Color(0xFF64748B),
+                                modifier = Modifier.size(14.dp)
+                            )
                         }
                         IconButton(
                             onClick = onCopyEntry,
@@ -1256,25 +1651,15 @@ private fun FinalizedSubtitleItem(
 
                 Spacer(modifier = Modifier.height(3.dp))
 
-                // 上排：原文定稿（支援長按選取自由複製）
-                val sourceBlock: @Composable () -> Unit = {
-                    Text(
-                        text = entry.sourceText,
-                        color = FinalSourceColor,
-                        fontSize = fontSize.sourceSp.sp,
-                        lineHeight = fontSize.sourceLineHeightSp.sp,
-                        fontStyle = FontStyle.Normal,
-                        fontWeight = FontWeight.Normal
-                    )
-                }
-
-                if (isSelectionMode) {
-                    sourceBlock()
-                } else {
-                    SelectionContainer {
-                        sourceBlock()
-                    }
-                }
+                // 上排：原文定稿（點擊卡片任一處可全屏放大與朗讀）
+                Text(
+                    text = entry.sourceText,
+                    color = FinalSourceColor,
+                    fontSize = fontSize.sourceSp.sp,
+                    lineHeight = fontSize.sourceLineHeightSp.sp,
+                    fontStyle = FontStyle.Normal,
+                    fontWeight = FontWeight.Normal
+                )
 
                 // 純記錄且無翻譯時，不顯示下排譯文區塊，版面保持乾淨精簡
                 if (!entry.isRecordOnly || entry.translatedText.isNotEmpty() || entry.isTranslating) {
@@ -1293,24 +1678,14 @@ private fun FinalizedSubtitleItem(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.Bottom
                             ) {
-                                val transBlock: @Composable () -> Unit = {
-                                    Text(
-                                        text = displayText,
-                                        color = translationColor,
-                                        fontSize = fontSize.translationSp.sp,
-                                        lineHeight = fontSize.translationLineHeightSp.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                                Box(modifier = Modifier.weight(1f)) {
-                                    if (isSelectionMode) {
-                                        transBlock()
-                                    } else {
-                                        SelectionContainer {
-                                            transBlock()
-                                        }
-                                    }
-                                }
+                                Text(
+                                    text = displayText,
+                                    color = translationColor,
+                                    fontSize = fontSize.translationSp.sp,
+                                    lineHeight = fontSize.translationLineHeightSp.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 if (!isSelectionMode && !entry.isTranslating && llmReady) {
                                     IconButton(
                                         onClick = onRetryTranslation,
@@ -1335,7 +1710,9 @@ private fun FinalizedSubtitleItem(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (llmLoading && !llmReady) "等待翻譯模型載入…" else "口譯翻譯中…",
+                                    text = stringResource(
+                                        if (llmLoading && !llmReady) R.string.main_waiting_llm else R.string.main_translating
+                                    ),
                                     color = Color(0xFF7D93AC),
                                     fontSize = (fontSize.sourceSp - 1f).coerceAtLeast(12f).sp,
                                     fontStyle = FontStyle.Italic
@@ -1349,7 +1726,9 @@ private fun FinalizedSubtitleItem(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = if (entry.translationFailed) "未能取得翻譯" else "尚未翻譯",
+                                    text = stringResource(
+                                        if (entry.translationFailed) R.string.main_translation_failed else R.string.main_not_translated
+                                    ),
                                     color = Color(0xFF94A3B8),
                                     fontSize = 12.sp,
                                     fontStyle = FontStyle.Italic
@@ -1366,16 +1745,17 @@ private fun FinalizedSubtitleItem(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Refresh,
-                                                contentDescription = "重新翻譯",
+                                                contentDescription = stringResource(R.string.main_retranslate),
                                                 tint = translationColor,
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
-                                                text = "重新翻譯",
+                                                text = stringResource(R.string.main_retranslate),
                                                 color = translationColor,
                                                 fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
                                             )
                                         }
                                     }
@@ -1384,7 +1764,9 @@ private fun FinalizedSubtitleItem(
                         }
                         else -> {
                             Text(
-                                text = if (llmLoading) "翻譯模型載入中，完成後將自動翻譯…" else "（請匯入本地 GGUF 模型以啟用翻譯）",
+                                text = stringResource(
+                                    if (llmLoading) R.string.main_waiting_llm else R.string.main_import_llm_hint
+                                ),
                                 color = Color(0xFF64748B),
                                 fontSize = 12.sp
                             )
@@ -1394,6 +1776,120 @@ private fun FinalizedSubtitleItem(
             }
         }
     }
+}
+
+/**
+ * 停止收音後的原文編輯對話框：修正 ASR 誤聽字詞並選擇是否立即重新翻譯
+ */
+@Composable
+private fun EditSubtitleSourceDialog(
+    entry: SubtitleEntry,
+    canRetranslate: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (newText: String, retranslate: Boolean) -> Unit
+) {
+    var draftText by remember(entry.id, entry.sourceText) { mutableStateOf(entry.sourceText) }
+    val isValid = draftText.isNotBlank()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF151B26),
+        titleContentColor = Color.White,
+        textContentColor = Color(0xFFD0D7E2),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.edit_source_title),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = targetAccentColor(entry.targetLanguage).copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = entry.localizedDirectionBadge(),
+                        color = targetAccentColor(entry.targetLanguage),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.edit_source_hint),
+                    color = Color(0xFF94A3B8),
+                    fontSize = 12.sp
+                )
+                OutlinedTextField(
+                    value = draftText,
+                    onValueChange = { draftText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    maxLines = 6,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color(0xFF38BDF8),
+                        unfocusedBorderColor = Color(0xFF334155),
+                        cursorColor = Color(0xFF38BDF8),
+                        focusedContainerColor = Color(0xFF0F141E),
+                        unfocusedContainerColor = Color(0xFF0F141E)
+                    )
+                )
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (canRetranslate) {
+                    TextButton(
+                        onClick = { onSave(draftText, false) },
+                        enabled = isValid
+                    ) {
+                        Text(
+                            text = stringResource(R.string.edit_source_save_only),
+                            color = Color(0xFF94A3B8),
+                            fontSize = 12.sp
+                        )
+                    }
+                    Button(
+                        onClick = { onSave(draftText, true) },
+                        enabled = isValid,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF38BDF8),
+                            contentColor = Color(0xFF0B0F17)
+                        )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.edit_source_save_retranslate),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = { onSave(draftText, false) },
+                        enabled = isValid
+                    ) {
+                        Text(
+                            text = stringResource(R.string.edit_source_save_only),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        }
+    )
 }
 
 /**
@@ -1423,7 +1919,7 @@ private fun LiveDraftSubtitleItem(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "即時語音草稿",
+                    text = stringResource(R.string.main_draft_label),
                     color = Color(0xFF7B8798),
                     fontSize = 11.sp
                 )
@@ -1446,6 +1942,7 @@ private fun EmptySubtitlePlaceholder(
 ) {
     val asrReady = uiState.asrState is EngineLoadState.Ready
     val llmReady = uiState.llmState is EngineLoadState.Ready
+    val localizedSummary = uiState.localizedModeSummary()
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1455,11 +1952,11 @@ private fun EmptySubtitlePlaceholder(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = when {
-                    uiState.isListening -> "正在聆聽（${uiState.modeSummary}）…"
-                    asrReady && uiState.isRecordOnly -> "純記錄模式已就緒"
-                    asrReady && llmReady -> "離線多語引擎已就緒"
-                    asrReady -> "ASR 已就緒（可先用純記錄或載入翻譯模型）"
-                    else -> "正在初始化本地模型…"
+                    uiState.isListening -> stringResource(R.string.main_empty_listening, localizedSummary)
+                    asrReady && uiState.isRecordOnly -> stringResource(R.string.main_empty_record_ready)
+                    asrReady && llmReady -> stringResource(R.string.main_empty_ready)
+                    asrReady -> stringResource(R.string.main_empty_asr_only)
+                    else -> stringResource(R.string.main_empty_initializing)
                 },
                 color = Color.White,
                 fontSize = 18.sp,
@@ -1467,18 +1964,16 @@ private fun EmptySubtitlePlaceholder(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = uiState.modeSummary,
+                text = localizedSummary,
                 color = targetAccentColor(uiState.targetLanguage),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = if (uiState.isRecordOnly) {
-                    "支援中／英／日／韓／粵離線語音轉文字，長按文字可自由選取複製，也可勾選指定句子匯出。"
-                } else {
-                    "支援中／英／日／韓／粵自由搭配與面對面雙向互譯；所有字幕皆可長按複製或勾選導出。"
-                },
+                text = stringResource(
+                    if (uiState.isRecordOnly) R.string.main_empty_desc_record else R.string.main_empty_desc_translate
+                ),
                 color = Color(0xFF8C97A8),
                 fontSize = 13.sp,
                 lineHeight = 20.sp
@@ -1491,15 +1986,111 @@ private fun EmptySubtitlePlaceholder(
 private fun BottomControlBar(
     uiState: SubtitleUiState,
     audioMeterFlow: StateFlow<AudioMeterState>,
+    onSelectAudioInputMode: (AudioInputMode) -> Unit,
     onCycleSensitivity: () -> Unit,
     onToggleListening: () -> Unit
 ) {
+    val isInternalMode = uiState.audioInputMode == AudioInputMode.INTERNAL_AUDIO
+    val supportsInternalAudio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
     Surface(
         color = Color(0xFF11151E),
         tonalElevation = 4.dp
     ) {
         Column {
             HorizontalDivider(color = SubtleDividerColor)
+
+            // 音源切換列：外部麥克風（現場對話） vs 手機內部聲音（背景懸浮字幕）
+            if (!uiState.isListening) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 18.dp, top = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = { onSelectAudioInputMode(AudioInputMode.MICROPHONE) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (!isInternalMode) Color(0xFF1A2842) else Color(0xFF161C29),
+                            border = BorderStroke(
+                                1.dp,
+                                if (!isInternalMode) Color(0xFF38BDF8) else Color(0xFF232C3F)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Mic,
+                                    contentDescription = null,
+                                    tint = if (!isInternalMode) Color(0xFF7DD3FC) else Color(0xFF8C97A8),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = stringResource(R.string.audio_mode_mic),
+                                    color = if (!isInternalMode) Color.White else Color(0xFF94A3B8),
+                                    fontSize = 12.sp,
+                                    fontWeight = if (!isInternalMode) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { onSelectAudioInputMode(AudioInputMode.INTERNAL_AUDIO) },
+                            enabled = supportsInternalAudio,
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isInternalMode) Color(0xFF1A2842) else Color(0xFF161C29),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isInternalMode) Color(0xFF38BDF8) else Color(0xFF232C3F)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PhoneAndroid,
+                                    contentDescription = null,
+                                    tint = if (isInternalMode) Color(0xFF7DD3FC) else Color(0xFF8C97A8),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = stringResource(R.string.audio_mode_internal),
+                                    color = if (isInternalMode) Color.White else Color(0xFF94A3B8),
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isInternalMode) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    if (isInternalMode) {
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Text(
+                            text = stringResource(R.string.audio_mode_internal_hint),
+                            color = Color(0xFF8C97A8),
+                            fontSize = 11.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
 
             if (uiState.isListening) {
                 val audioMeter by audioMeterFlow.collectAsState()
@@ -1527,18 +2118,22 @@ private fun BottomControlBar(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = when {
-                                    audioMeter.isDeadSilent -> "麥克風無輸入訊號（全靜音）"
-                                    uiState.isSpeechDetected -> "偵測到人聲，辨識中…"
-                                    else -> "收音中（等待說話）"
-                                },
+                                text = stringResource(
+                                    when {
+                                        audioMeter.isDeadSilent -> R.string.main_mic_silent
+                                        uiState.isSpeechDetected -> R.string.main_mic_speech_detected
+                                        else -> R.string.main_mic_waiting
+                                    }
+                                ),
                                 color = when {
                                     audioMeter.isDeadSilent -> Color(0xFFFBBF24)
                                     uiState.isSpeechDetected -> Color(0xFF86EFAC)
                                     else -> Color(0xFF9AA4B2)
                                 },
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -1546,18 +2141,59 @@ private fun BottomControlBar(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Surface(
-                                onClick = onCycleSensitivity,
-                                shape = RoundedCornerShape(6.dp),
-                                color = Color(0xFF1B2333)
-                            ) {
-                                Text(
-                                    text = "靈敏：${uiState.micSensitivity.shortLabel}",
-                                    color = Color(0xFF7DD3FC),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
+                            uiState.freeSessionRemainingSeconds?.let { rem ->
+                                val mins = rem / 60
+                                val secs = rem % 60
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (rem <= 30) Color(0xFF451A1A) else Color(0xFF282012)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.main_free_countdown, mins, secs),
+                                        color = if (rem <= 30) Color(0xFFFCA5A5) else Color(0xFFFBBF24),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            val sensLabel = stringResource(
+                                when (uiState.micSensitivity) {
+                                    MicSensitivity.NORMAL -> R.string.sensitivity_normal
+                                    MicSensitivity.HIGH -> R.string.sensitivity_high
+                                    MicSensitivity.ULTRA -> R.string.sensitivity_ultra
+                                }
+                            )
+                            if (!uiState.isInternalAudioOverlayActive) {
+                                Surface(
+                                    onClick = onCycleSensitivity,
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFF1B2333)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.main_mic_sensitivity_prefix, sensLabel),
+                                        color = Color(0xFF7DD3FC),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFF16324A)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.overlay_active_badge),
+                                        color = Color(0xFF7DD3FC),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                             Text(
                                 text = "${uiState.activeAudioSource?.label ?: ""} ${audioMeter.db.toInt()} dB",
@@ -1581,7 +2217,7 @@ private fun BottomControlBar(
                     if (audioMeter.isDeadSilent) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "提示：若在 Android 模擬器測試，請點擊右側「...」→ Microphone → 開啟「Virtual microphone uses host audio input」。",
+                            text = stringResource(R.string.main_mic_emulator_hint),
                             color = Color(0xFFFCD34D),
                             fontSize = 11.sp,
                             lineHeight = 16.sp
@@ -1614,19 +2250,29 @@ private fun BottomControlBar(
                     )
                 ) {
                     Icon(
-                        imageVector = if (uiState.isListening) Icons.Default.Stop else Icons.Default.Mic,
+                        imageVector = when {
+                            uiState.isListening -> Icons.Default.Stop
+                            isInternalMode -> Icons.Default.Subtitles
+                            else -> Icons.Default.Mic
+                        },
                         contentDescription = null,
                         modifier = Modifier.size(21.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = when {
-                            uiState.isListening -> "停止收音"
-                            uiState.isRecordOnly -> "開始語音純記錄"
-                            else -> "開始即時字幕"
-                        },
+                        text = stringResource(
+                            when {
+                                uiState.isListening && uiState.isInternalAudioOverlayActive -> R.string.overlay_stop_btn
+                                uiState.isListening -> R.string.main_mic_stop
+                                isInternalMode -> R.string.overlay_start_btn
+                                uiState.isRecordOnly -> R.string.main_mic_start_record
+                                else -> R.string.main_mic_start
+                            }
+                        ),
                         fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1635,33 +2281,46 @@ private fun BottomControlBar(
 }
 
 /**
- * 選擇匯出／複製設定對話框（支援全部或已選、雙語／僅原文／僅譯文、是否含時間戳）
+ * 選擇匯出／複製設定對話框（支援全部或已選、雙語／僅原文／僅譯文、TXT／SRT 格式與 Pro 權限鎖定）
  */
 @Composable
 private fun ExportOptionsDialog(
     totalCount: Int,
     selectedCount: Int,
     isSelectionMode: Boolean,
+    isPro: Boolean,
     defaultContentOption: ExportContentOption,
     onDismiss: () -> Unit,
     onEnterSelectionMode: () -> Unit,
     onCopy: (useSelectedOnly: Boolean, contentOption: ExportContentOption, includeTimestamps: Boolean) -> Unit,
-    onExportFile: (useSelectedOnly: Boolean, contentOption: ExportContentOption, includeTimestamps: Boolean) -> Unit
+    onExportFile: (
+        useSelectedOnly: Boolean,
+        contentOption: ExportContentOption,
+        includeTimestamps: Boolean,
+        format: ExportFileFormat
+    ) -> Unit
 ) {
     var useSelectedOnly by remember { mutableStateOf(isSelectionMode && selectedCount > 0) }
     var contentOption by remember { mutableStateOf(defaultContentOption) }
     var includeTimestamps by remember { mutableStateOf(true) }
+    var fileFormat by remember { mutableStateOf(ExportFileFormat.SRT) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF171C26),
         titleContentColor = Color.White,
         textContentColor = Color(0xFFD0D7E2),
-        title = { Text("選擇複製與匯出") },
+        title = {
+            Text(
+                text = stringResource(R.string.export_title),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "匯出範圍：",
+                    text = stringResource(R.string.export_scope),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
@@ -1673,7 +2332,14 @@ private fun ExportOptionsDialog(
                     FilterChip(
                         selected = !useSelectedOnly,
                         onClick = { useSelectedOnly = false },
-                        label = { Text("全部 ($totalCount 句)", fontSize = 12.sp) },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.export_all_count, totalCount),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
                             selectedLabelColor = Color(0xFF7DD3FC),
@@ -1685,7 +2351,14 @@ private fun ExportOptionsDialog(
                         FilterChip(
                             selected = useSelectedOnly,
                             onClick = { useSelectedOnly = true },
-                            label = { Text("僅已勾選 ($selectedCount 句)", fontSize = 12.sp) },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.export_selected_count, selectedCount),
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
                                 selectedLabelColor = Color(0xFF7DD3FC),
@@ -1699,7 +2372,12 @@ private fun ExportOptionsDialog(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             modifier = Modifier.height(32.dp)
                         ) {
-                            Text("手動勾選句子…", fontSize = 11.sp)
+                            Text(
+                                text = stringResource(R.string.export_pick_sentences),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -1707,13 +2385,18 @@ private fun ExportOptionsDialog(
                 HorizontalDivider(color = SubtleDividerColor)
 
                 Text(
-                    text = "匯出內容：",
+                    text = stringResource(R.string.export_content),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     ExportContentOption.entries.forEach { opt ->
+                        val optLabelRes = when (opt) {
+                            ExportContentOption.BILINGUAL -> R.string.export_bilingual
+                            ExportContentOption.SOURCE_ONLY -> R.string.export_source_only
+                            ExportContentOption.TRANSLATION_ONLY -> R.string.export_translation_only
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1727,36 +2410,68 @@ private fun ExportOptionsDialog(
                                 onClick = { contentOption = opt }
                             )
                             Text(
-                                text = opt.label,
+                                text = stringResource(optLabelRes),
                                 color = Color.White,
-                                fontSize = 13.sp
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
 
+                HorizontalDivider(color = SubtleDividerColor)
+
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { includeTimestamps = !includeTimestamps },
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Checkbox(
-                        checked = includeTimestamps,
-                        onCheckedChange = { includeTimestamps = it }
-                    )
                     Text(
-                        text = "包含時間戳記（[HH:mm:ss]）",
-                        color = Color(0xFFCBD5E1),
-                        fontSize = 12.sp
+                        text = stringResource(R.string.export_format),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
                     )
+                    ExportFileFormat.entries.forEach { fmt ->
+                        FilterChip(
+                            selected = fileFormat == fmt,
+                            onClick = { fileFormat = fmt },
+                            label = { Text(".${fmt.extension.uppercase(Locale.US)}", fontSize = 11.sp, maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                selectedLabelColor = Color(0xFF7DD3FC),
+                                containerColor = Color(0xFF1F2736),
+                                labelColor = Color(0xFFB6C2D2)
+                            )
+                        )
+                    }
+                }
+
+                if (fileFormat == ExportFileFormat.TXT) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { includeTimestamps = !includeTimestamps },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = includeTimestamps,
+                            onCheckedChange = { includeTimestamps = it }
+                        )
+                        Text(
+                            text = stringResource(R.string.export_include_timestamps),
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消")
+                Text(stringResource(R.string.common_cancel), maxLines = 1)
             }
         },
         confirmButton = {
@@ -1771,184 +2486,37 @@ private fun ExportOptionsDialog(
                         modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("複製", fontSize = 13.sp)
+                    Text(stringResource(R.string.common_copy), fontSize = 13.sp, maxLines = 1)
                 }
                 Button(
-                    onClick = { onExportFile(useSelectedOnly, contentOption, includeTimestamps) },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    onClick = { onExportFile(useSelectedOnly, contentOption, includeTimestamps, fileFormat) },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    colors = if (!isPro) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF2B2413),
+                            contentColor = Color(0xFFFBBF24)
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors()
+                    }
                 ) {
                     Icon(
-                        imageVector = Icons.Default.FileDownload,
+                        imageVector = if (isPro) Icons.Default.FileDownload else Icons.Default.Lock,
                         contentDescription = null,
                         modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("匯出 .txt", fontSize = 13.sp)
-                }
-            }
-        }
-    )
-}
-
-@Composable
-private fun ModelManagerDialog(
-    uiState: SubtitleUiState,
-    onDismiss: () -> Unit,
-    onSelectSensitivity: (MicSensitivity) -> Unit,
-    onSelectFontSize: (SubtitleFontSize) -> Unit,
-    onSelectLlmModel: (File) -> Unit,
-    onImportNewModel: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF171C26),
-        titleContentColor = Color.White,
-        textContentColor = Color(0xFFD0D7E2),
-        title = { Text("模型與收音設定 (100% 離線)") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "收音靈敏度（聲音小時請選高／超高靈敏）：",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    MicSensitivity.entries.forEach { level ->
-                        val selected = uiState.micSensitivity == level
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectSensitivity(level) },
-                            label = { Text(level.shortLabel, fontSize = 11.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                                selectedLabelColor = Color(0xFF7DD3FC),
-                                containerColor = Color(0xFF1F2736),
-                                labelColor = Color(0xFFB6C2D2)
-                            )
-                        )
-                    }
-                }
-
-                Text(
-                    text = "字幕字號：",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SubtitleFontSize.entries.forEach { size ->
-                        val selected = uiState.fontSize == size
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectFontSize(size) },
-                            label = { Text(size.shortLabel, fontSize = 11.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                                selectedLabelColor = Color(0xFF7DD3FC),
-                                containerColor = Color(0xFF1F2736),
-                                labelColor = Color(0xFFB6C2D2)
-                            )
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = SubtleDividerColor)
-                Text(
-                    text = "目前組合：${uiState.modeSummary}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF7DD3FC)
-                )
-                Text(
-                    text = "• Moonshine-Medium-EN（英文專業）：${if (uiState.hasMoonshineModel) "已就緒" else "未放置"}",
-                    fontSize = 12.sp
-                )
-                Text(
-                    text = "• SenseVoice-Small（中／英／日／韓／粵）：${if (uiState.hasSenseVoiceModel) "已就緒" else "未放置"}",
-                    fontSize = 12.sp
-                )
-                HorizontalDivider(color = SubtleDividerColor)
-                Text(
-                    text = "第二階段 LLM (files/llm/*.gguf)：",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
-
-                if (uiState.availableLlmModels.isEmpty()) {
                     Text(
-                        text = "目前尚無本地 .gguf 檔案。點擊下方按鈕從手機檔案匯入 Qwen3-1.7B-Instruct-Q4_K_M.gguf 或 Qwen2.5-3B-Q4_K_M.gguf。",
-                        fontSize = 12.sp,
-                        color = Color(0xFF9AA4B2)
+                        text = if (isPro) {
+                            stringResource(R.string.export_file_btn, fileFormat.extension)
+                        } else {
+                            stringResource(R.string.export_file_pro_btn)
+                        },
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                } else {
-                    uiState.availableLlmModels.forEach { file ->
-                        val selected = file.name == uiState.activeLlmModelName
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onSelectLlmModel(file) }
-                                .padding(vertical = 6.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = selected,
-                                onClick = { onSelectLlmModel(file) }
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = file.name,
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val sizeMb = file.length() / (1024 * 1024)
-                                Text(
-                                    text = "${sizeMb} MB",
-                                    color = Color(0xFF8C97A8),
-                                    fontSize = 11.sp
-                                )
-                            }
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = "已載入",
-                                    tint = Color(0xFF4ADE80),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
                 }
-
-                Spacer(modifier = Modifier.height(4.dp))
-                OutlinedButton(
-                    onClick = onImportNewModel,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FolderOpen,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("從手機匯入 .gguf 模型")
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("關閉")
             }
         }
     )

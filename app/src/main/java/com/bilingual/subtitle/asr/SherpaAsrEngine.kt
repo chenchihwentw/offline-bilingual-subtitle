@@ -49,13 +49,13 @@ class SherpaAsrEngine : Closeable {
         private const val TAG = "SherpaAsrEngine"
         private const val SAMPLE_RATE = AudioCaptureManager.SAMPLE_RATE // 16000 Hz
 
-        private const val DRAFT_INTERVAL_MOONSHINE_MS = 450L
-        private const val DRAFT_INTERVAL_MOONSHINE_LONG_MS = 700L
-        private const val DRAFT_INTERVAL_SENSEVOICE_MS = 300L
-        private const val DRAFT_INTERVAL_SENSEVOICE_LONG_MS = 500L
+        private const val DRAFT_INTERVAL_MOONSHINE_MS = 380L
+        private const val DRAFT_INTERVAL_MOONSHINE_LONG_MS = 650L
+        private const val DRAFT_INTERVAL_SENSEVOICE_MS = 280L
+        private const val DRAFT_INTERVAL_SENSEVOICE_LONG_MS = 480L
         private const val LONG_SPEECH_SAMPLES = SAMPLE_RATE * 5
         private const val ASR_CPU_THREADS = 2
-        private const val MIN_DRAFT_SAMPLES = (SAMPLE_RATE * 0.35f).toInt()
+        private const val MIN_DRAFT_SAMPLES = (SAMPLE_RATE * 0.25f).toInt()
         private const val MIN_DECODE_SAMPLES = (SAMPLE_RATE * 0.15f).toInt()
         /**
          * 草稿用前導緩衝 0.35 秒（每塊音訊都寫入，永遠是「觸發前最近 0.35 秒」，不會過期）。
@@ -65,7 +65,11 @@ class SherpaAsrEngine : Closeable {
         private const val PRE_ROLL_SAMPLES = (SAMPLE_RATE * 0.35f).toInt()
         /** 辨識前補 0.12 秒前後靜音，提升 Moonshine / SenseVoice 句首與句尾完整度 */
         private const val PAD_SILENCE_SAMPLES = (SAMPLE_RATE * 0.12f).toInt()
-        private const val MAX_DRAFT_SAMPLES = SAMPLE_RATE * 16
+        /**
+         * 單段連續語音強制切分上限（10 秒）：
+         * 防止背景底噪或連續演講導致 Silero VAD 遲遲不切段，造成畫面無定稿直到按 Stop 才一次蹦出。
+         */
+        private const val MAX_DRAFT_SAMPLES = SAMPLE_RATE * 10
 
         /**
          * 若 VAD 進入說話狀態後轉回靜音超過 0.95 秒（明顯大於 minSilenceDuration=0.55s）
@@ -225,7 +229,7 @@ class SherpaAsrEngine : Closeable {
                     minSilenceDuration = 0.55f,
                     minSpeechDuration = sensitivity.minSpeechDuration,
                     windowSize = 512,
-                    maxSpeechDuration = 15.0f
+                    maxSpeechDuration = 8.0f
                 ),
                 sampleRate = SAMPLE_RATE,
                 numThreads = 1,
@@ -257,7 +261,6 @@ class SherpaAsrEngine : Closeable {
             val activeVad = vad ?: return
             if (chunks.isEmpty()) return
 
-            val nowMs = SystemClock.elapsedRealtime()
             var latestSpeechDetected = inSpeech
             var emittedFinal = false
 
@@ -278,6 +281,8 @@ class SherpaAsrEngine : Closeable {
                     inSpeech = true
                     silenceAfterSpeechSamples = 0
                     consecutiveShortDraftCount = 0
+                    // 新句開始時歸零草稿節流時間，確保首字草稿立刻觸發不被前句節流擋掉
+                    lastDraftDecodeMs = 0L
                     activeSpeechBuffer.clear()
                     // 前導僅用於草稿顯示（定稿用 Silero 段落本身，已含句首）
                     val preRoll = preRollBuffer.snapshot()
@@ -287,7 +292,7 @@ class SherpaAsrEngine : Closeable {
                     }
                     Log.d(TAG, "VAD speech started (preRoll=${preRoll.size} samples)")
                 }
-                if (inSpeech && activeSpeechBuffer.size + chunk.size <= MAX_DRAFT_SAMPLES) {
+                if (inSpeech) {
                     activeSpeechBuffer.append(chunk)
                 }
                 // 每塊都寫入前導環形緩衝（不論是否在說話），確保下次觸發時前導永遠是最新音訊
@@ -319,6 +324,33 @@ class SherpaAsrEngine : Closeable {
                     } else {
                         onDraftUpdated("")
                     }
+
+                    // 若定稿瞬間 VAD 仍判定在講下一句，立刻銜接新草稿緩衝避免遺漏
+                    if (latestSpeechDetected) {
+                        inSpeech = true
+                        lastDraftDecodeMs = 0L
+                        val nextPreRoll = preRollBuffer.snapshot()
+                        preRollSizeAtStart = nextPreRoll.size
+                        if (nextPreRoll.isNotEmpty()) {
+                            activeSpeechBuffer.append(nextPreRoll)
+                        }
+                    }
+                }
+
+                // 防卡死：若連續語音或環境底噪導致超過 MAX_DRAFT_SAMPLES（10 秒）仍未切段，
+                // 主動把已累積緩衝定稿並重置 VAD，避免畫面長期無顯示直到按 Stop 才一口氣跑出來
+                if (inSpeech && activeSpeechBuffer.size >= MAX_DRAFT_SAMPLES) {
+                    val forced = resolveFinalResultLocked(segDecoded = null)
+                    activeVad.reset()
+                    clearDraftStateLocked()
+                    latestSpeechDetected = false
+                    emittedFinal = true
+                    if (forced != null) {
+                        Log.i(TAG, "ASR force-finalized long speech [${forced.spokenLanguage}]: ${forced.text}")
+                        onSentenceFinalized(forced)
+                    } else {
+                        onDraftUpdated("")
+                    }
                 }
 
                 // 防蒸發：若 VAD 已退出說話狀態超過 0.95 秒仍未吐出 segment，將已累積的草稿／語音補定稿
@@ -340,11 +372,12 @@ class SherpaAsrEngine : Closeable {
 
             onSpeechStateChanged(latestSpeechDetected)
 
-            if (emittedFinal) {
+            if (emittedFinal && !inSpeech) {
                 return
             }
 
-            // 2. 動態節流更新上排即時原文草稿（避免 Moonshine 每 200ms 滿載重算搶光大核導致發熱降頻）
+            // 2. 動態節流更新上排即時原文草稿（以最新時間計算，避免因前段定稿耗時誤判節流）
+            val draftNowMs = SystemClock.elapsedRealtime()
             val draftIntervalMs = when (currentConfig.backend) {
                 AsrBackend.MOONSHINE_EN ->
                     if (activeSpeechBuffer.size >= LONG_SPEECH_SAMPLES) DRAFT_INTERVAL_MOONSHINE_LONG_MS else DRAFT_INTERVAL_MOONSHINE_MS
@@ -354,7 +387,7 @@ class SherpaAsrEngine : Closeable {
             if (inSpeech &&
                 activeSpeechBuffer.size >= MIN_DRAFT_SAMPLES &&
                 activeSpeechBuffer.size > lastDraftSampleCount &&
-                nowMs - lastDraftDecodeMs >= draftIntervalMs
+                (lastDraftDecodeMs == 0L || draftNowMs - lastDraftDecodeMs >= draftIntervalMs)
             ) {
                 val snapshot = padSilence(activeSpeechBuffer.toFloatArray())
                 val decoded = decodeSamplesLocked(snapshot)

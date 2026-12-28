@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-20",
+  "models": [
+    {
+      "id": "sensevoice-small-int8",
+      "name": "SenseVoice-Small (INT8)",
+      "category": "asr",
+      "installSubdir": "asr/sensevoice",
+      "archiveType": "tar_bz2_or_zip",
+      "sizeBytes": 239600000,
+      "sha256": "",
+      "requiresPro": false,
+      "summary": "中 / 英 / 日 / 韓 / 粵五語高速辨識（推薦下載）",
+      "files": [
+        {
+          "relativePath": "model.int8.onnx",
+          "url": "https://r2.example.com/models/asr/sensevoice/model.int8.onnx",
+          "fallbackUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx",
+          "sizeBytes": 239200000,
+          "sha256": ""
+        },
+        {
+          "relativePath": "tokens.txt",
+          "url": "https://r2.example.com/models/asr/sensevoice/tokens.txt",
+          "fallbackUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt",
+          "sizeBytes": 315000,
+          "sha256": ""
+        }
+      ],
+      "url": "https://r2.example.com/models/asr/sensevoice-small-int8.zip",
+      "fallbackUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx"
+    },
+    {
+      "id": "qwen3-0.6b-q4km",
+      "name": "Qwen3-0.6B-Q4_K_M.gguf",
+      "category": "llm",
+      "installSubdir": "llm",
+      "targetFileName": "Qwen3-0.6B-Q4_K_M.gguf",
+      "archiveType": "raw",
+      "sizeBytes": 397000000,
+      "sha256": "",
+      "requiresPro": false,
+      "summary": "超輕量極速離線翻譯模型（免費可用，體積最小）",
+      "url": "https://r2.example.com/models/llm/Qwen3-0.6B-Q4_K_M.gguf",
+      "fallbackUrl": "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf"
+    },
+    {
+      "id": "qwen35-0.8b-q4km",
+      "name": "Qwen3.5-0.8B-Q4_K_M.gguf",
+      "category": "llm",
+      "installSubdir": "llm",
+      "targetFileName": "Qwen3.5-0.8B-Q4_K_M.gguf",
+      "archiveType": "raw",
+      "sizeBytes": 532500000,
+      "sha256": "",
+      "requiresPro": false,
+      "summary": "空間與五語平衡推薦模型（免費可用，串流斷句更穩）",
+      "url": "https://r2.example.com/models/llm/Qwen3.5-0.8B-Q4_K_M.gguf",
+      "fallbackUrl": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf"
+    },
+    {
+      "id": "hymt2-1.8b-q3km",
+      "name": "Hy-MT2-1.8B-Q3_K_M.gguf",
+      "category": "llm",
+      "installSubdir": "llm",
+      "targetFileName": "Hy-MT2-1.8B-Q3_K_M.gguf",
+      "archiveType": "raw",
+      "sizeBytes": 951000000,
+      "sha256": "",
+      "requiresPro": false,
+      "summary": "1GB 內專業五語翻譯天花板（速度與準確度最佳）",
+      "url": "https://r2.example.com/models/llm/Hy-MT2-1.8B-Q3_K_M.gguf",
+      "fallbackUrl": "https://huggingface.co/unsloth/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q3_K_M.gguf"
+    },
+    {
+      "id": "tts-supertonic3-multilang",
+      "name": "Supertonic-3 Multi-Lang TTS (ZH/EN/JA/KO)",
+      "category": "tts",
+      "installSubdir": "tts/supertonic3",
+      "archiveType": "tar.bz2",
+      "sizeBytes": 128800000,
+      "sha256": "",
+      "requiresPro": false,
+      "summary": "離線四語語音朗讀包（中／英／日／韓一包搞定，解決系統缺日／韓／中 TTS）",
+      "url": "https://r2.example.com/models/tts/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2",
+      "fallbackUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2"
+    },
+    {
+      "id": "tts-zh-aishell3",
+      "name": "Chinese Offline TTS (VITS)",
+      "category": "tts",
+      "installSubdir": "tts/zh",
+      "archiveType": "tar.bz2",
+      "sizeBytes": 31600000,
+      "sha256": "",
+      "requiresPro": false,
+      "summary": "超輕量中文離線語音包（專為日／韓／英文裝置補齊中文朗讀）",
+      "url": "https://r2.example.com/models/tts/vits-icefall-zh-aishell3.tar.bz2",
+      "fallbackUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-icefall-zh-aishell3.tar.bz2"
+    },
+    {
+      "id": "tts-ko-mimic3",
+      "name": "Korean Offline TTS (VITS)",
+      "category": "tts",
+      "installSubdir": "tts/ko",
+      "archiveType": "tar.bz2",
+      "sizeBytes": 66800000,
+      "sha256": "",
+      "requiresPro": false,
+      "summary": "韓文離線語音包（專為缺少系統韓文語音的裝置使用）",
+      "url": "https://r2.example.com/models/tts/vits-mimic3-ko_KO-kss_low.tar.bz2",
+      "fallbackUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-mimic3-ko_KO-kss_low.tar.bz2"
+    }
+  ]
+}

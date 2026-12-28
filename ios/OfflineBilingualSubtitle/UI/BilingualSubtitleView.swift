@@ -11,6 +11,10 @@ struct BilingualSubtitleView: View {
     @State private var showImporter = false
     @State private var showClearConfirm = false
     @State private var showExportSheet = false
+    @State private var showPaywall = false
+    @State private var paywallHint: String?
+    @State private var fullScreenEntry: SubtitleEntry?
+    @State private var editingEntry: SubtitleEntry?
     @State private var followLatest = true
     @State private var isSelectionMode = false
     @State private var selectedIds: Set<Int64> = []
@@ -21,6 +25,13 @@ struct BilingualSubtitleView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             Theme.background.ignoresSafeArea()
+
+            // 隱藏式畫中畫（PiP）圖層承載視圖（尺寸非零、極低不透明度，確保系統允許啟動畫中畫）
+            PiPDisplayHostView(displayLayer: viewModel.pipController.displayLayer) {
+                viewModel.pushPiPSnapshot()
+            }
+            .frame(width: 3, height: 1)
+            .allowsHitTesting(false)
 
             if isLandscape {
                 landscapeLayout
@@ -40,6 +51,9 @@ struct BilingualSubtitleView: View {
         .chineseTypesetting(settings.uiLanguage.locale)
         .onChange(of: viewModel.toast) { toast in
             if let toast { UIAccessibility.post(notification: .announcement, argument: toastText(toast)) }
+        }
+        .onChange(of: viewModel.isListening) { listening in
+            if listening { editingEntry = nil }
         }
         .onChange(of: viewModel.entries.count) { count in
             if count == 0 {
@@ -67,7 +81,51 @@ struct BilingualSubtitleView: View {
                     if selectedIds.isEmpty {
                         selectedIds = Set(viewModel.entries.map(\.id))
                     }
+                },
+                onRequestPaywall: { hint in
+                    showExportSheet = false
+                    viewModel.store.clearStatusMessage()
+                    paywallHint = hint
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        showPaywall = true
+                    }
                 }
+            )
+            .environment(\.locale, settings.uiLanguage.locale)
+        }
+        .sheet(isPresented: $showPaywall) {
+            PaywallView(
+                store: viewModel.store,
+                triggerHint: paywallHint,
+                onDebugResetDailyQuota: {
+                    #if DEBUG
+                    viewModel.resetDebugDailyQuota()
+                    #endif
+                }
+            )
+            .environment(\.locale, settings.uiLanguage.locale)
+        }
+        .sheet(item: $editingEntry) { entry in
+            EditSubtitleSourceSheet(
+                entry: entry,
+                directionBadge: entry.directionBadge(s),
+                canRetranslate: viewModel.isTranslationAvailable && !entry.isRecordOnly,
+                onSave: { newText, retranslate in
+                    viewModel.updateEntrySourceText(
+                        entryId: entry.id,
+                        newSourceText: newText,
+                        retranslate: retranslate
+                    )
+                }
+            )
+            .environment(\.locale, settings.uiLanguage.locale)
+        }
+        .fullScreenCover(item: $fullScreenEntry) { entry in
+            FullScreenTranslationView(
+                entry: entry,
+                directionBadge: entry.directionBadge(s),
+                tts: viewModel.tts,
+                onSpeak: { viewModel.speakEntry(entry) }
             )
             .environment(\.locale, settings.uiLanguage.locale)
         }
@@ -113,6 +171,18 @@ struct BilingualSubtitleView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
 
+            AudioInputModeBar(
+                selected: settings.audioInputMode,
+                isBroadcastConnected: viewModel.isBroadcastConnected,
+                s: s,
+                onSelect: { mode in
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    viewModel.setAudioInputMode(mode)
+                }
+            )
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+
             bannerStack
                 .padding(.horizontal, 16)
 
@@ -122,16 +192,37 @@ struct BilingualSubtitleView: View {
                 .padding(.horizontal, 20)
                 .frame(minHeight: 28)
 
-            HStack(spacing: 0) {
-                sizeButton
-                Spacer(minLength: 12)
-                micButton(diameter: 80)
-                Spacer(minLength: 12)
-                transcriptButton
+            if settings.audioInputMode == .internalAudio {
+                InternalAudioPiPControls(
+                    viewModel: viewModel,
+                    pipController: viewModel.pipController,
+                    s: s,
+                    onRequestPaywall: {
+                        viewModel.store.clearStatusMessage()
+                        paywallHint = String(
+                            localized: "paywall.free_limit_detail",
+                            defaultValue: "免費版全功能開放、每日享 10 分鐘額度；升級 Pro 一次買斷永久不限時長。"
+                        )
+                        showPaywall = true
+                    },
+                    leadingControl: AnyView(sizeButton),
+                    trailingControl: AnyView(transcriptButton)
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 10)
+            } else {
+                HStack(spacing: 0) {
+                    sizeButton
+                    Spacer(minLength: 12)
+                    micButton(diameter: 80)
+                    Spacer(minLength: 12)
+                    transcriptButton
+                }
+                .padding(.horizontal, 28)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 8)
-            .padding(.bottom, 10)
         }
     }
 
@@ -145,6 +236,18 @@ struct BilingualSubtitleView: View {
                     .frame(maxWidth: 520)
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
+                AudioInputModeBar(
+                    selected: settings.audioInputMode,
+                    isBroadcastConnected: viewModel.isBroadcastConnected,
+                    s: s,
+                    onSelect: { mode in
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        viewModel.setAudioInputMode(mode)
+                    }
+                )
+                .frame(maxWidth: 520)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
                 bannerStack
                     .padding(.horizontal, 16)
                 captionArea(showIllustration: false)
@@ -158,7 +261,23 @@ struct BilingualSubtitleView: View {
                 settingsButton
                     .padding(.top, 4)
                 Spacer(minLength: 8)
-                micButton(diameter: 72)
+                if settings.audioInputMode == .internalAudio {
+                    LandscapePiPButtons(
+                        viewModel: viewModel,
+                        pipController: viewModel.pipController,
+                        s: s,
+                        onRequestPaywall: {
+                            viewModel.store.clearStatusMessage()
+                            paywallHint = String(
+                                localized: "paywall.free_limit_detail",
+                                defaultValue: "免費版全功能開放、每日享 10 分鐘額度；升級 Pro 一次買斷永久不限時長。"
+                            )
+                            showPaywall = true
+                        }
+                    )
+                } else {
+                    micButton(diameter: 72)
+                }
                 Spacer(minLength: 8)
                 VStack(spacing: 12) {
                     sizeButton
@@ -272,7 +391,16 @@ struct BilingualSubtitleView: View {
             diameter: diameter
         ) {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            viewModel.toggleListening()
+            if !viewModel.isListening && !viewModel.hasDailyFreeQuotaRemaining() {
+                viewModel.store.clearStatusMessage()
+                paywallHint = String(
+                    localized: "paywall.free_limit_detail",
+                    defaultValue: "免費版全功能開放、每日享 10 分鐘額度；升級 Pro 一次買斷永久不限時長。"
+                )
+                showPaywall = true
+            } else {
+                viewModel.toggleListening()
+            }
         }
     }
 
@@ -351,6 +479,32 @@ struct BilingualSubtitleView: View {
         var list: [Banner] = []
         let rescan = { viewModel.rescanModels() }
         let importModel = { showImporter = true }
+
+        if viewModel.freeLimitReached {
+            var limitBanner = Banner(
+                id: "free-limit",
+                kind: .warning,
+                title: String(
+                    localized: "paywall.free_limit_title",
+                    defaultValue: "本次免費體驗已達上限（5 分鐘）"
+                ),
+                detail: String(
+                    localized: "paywall.free_limit_detail",
+                    defaultValue: "點擊下方麥克風即可重新開始，或升級 Pro 一次買斷享不限時長。"
+                ),
+                actionTitle: String(localized: "paywall.upgrade_pro", defaultValue: "升級 Pro"),
+                action: {
+                    viewModel.store.clearStatusMessage()
+                    paywallHint = String(
+                        localized: "paywall.free_limit_detail",
+                        defaultValue: "升級 Pro 一次買斷，永久解除單次 5 分鐘錄音限制。"
+                    )
+                    showPaywall = true
+                }
+            )
+            limitBanner.dismiss = { viewModel.dismissFreeLimitNotice() }
+            list.append(limitBanner)
+        }
 
         switch viewModel.asrStatus {
         case .loading:
@@ -470,10 +624,17 @@ struct BilingualSubtitleView: View {
                                 translationAvailable: viewModel.isTranslationAvailable,
                                 isSelectionMode: isSelectionMode,
                                 isSelected: isSelected,
+                                canEdit: !viewModel.isListening,
                                 s: s,
                                 onToggleSelect: {
                                     if isSelected { selectedIds.remove(entry.id) }
                                     else { selectedIds.insert(entry.id) }
+                                },
+                                onOpenFullScreen: {
+                                    fullScreenEntry = entry
+                                },
+                                onEditSource: {
+                                    editingEntry = entry
                                 },
                                 onCopy: { viewModel.copySingleEntry(entry) },
                                 onRetry: { viewModel.retryTranslation(entryId: entry.id) }
@@ -694,8 +855,11 @@ private struct CaptionRow: View {
     let translationAvailable: Bool
     let isSelectionMode: Bool
     let isSelected: Bool
+    let canEdit: Bool
     let s: Strings
     let onToggleSelect: () -> Void
+    let onOpenFullScreen: () -> Void
+    let onEditSource: () -> Void
     let onCopy: () -> Void
     let onRetry: () -> Void
 
@@ -733,6 +897,22 @@ private struct CaptionRow: View {
                             }
                             .accessibilityLabel(s.translateSentence)
                         }
+                        if canEdit {
+                            Button(action: onEditSource) {
+                                Image(systemName: "pencil")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(Theme.textSecondary)
+                                    .frame(width: 24, height: 24)
+                            }
+                            .accessibilityLabel(Text("edit.source_title"))
+                        }
+                        Button(action: onOpenFullScreen) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 12))
+                                .foregroundColor(Theme.textSecondary)
+                                .frame(width: 24, height: 24)
+                        }
+                        .accessibilityLabel(Text("fullscreen.open"))
                         Button(action: onCopy) {
                             Image(systemName: "doc.on.doc")
                                 .font(.system(size: 12))
@@ -766,7 +946,11 @@ private struct CaptionRow: View {
         )
         .contentShape(Rectangle())
         .onTapGesture {
-            if isSelectionMode { onToggleSelect() }
+            if isSelectionMode {
+                onToggleSelect()
+            } else {
+                onOpenFullScreen()
+            }
         }
         .chineseTypesetting(script.locale)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -855,36 +1039,41 @@ private struct CaptionRow: View {
     }
 }
 
-/// 選擇複製與匯出設定面板
+/// 選擇複製與匯出設定面板（支援 TXT / SRT 檔案匯出與 Pro 權限控管）
 private struct ExportOptionsSheet: View {
     @ObservedObject var viewModel: SubtitleViewModel
     let isSelectionMode: Bool
     let selectedIds: Set<Int64>
     let s: Strings
     let onEnterSelectionMode: () -> Void
+    let onRequestPaywall: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var useSelectedOnly: Bool
     @State private var contentOption: ExportContentOption
     @State private var includeTimestamps = true
+    @State private var fileFormat: ExportFileFormat = .srt
 
     init(
         viewModel: SubtitleViewModel,
         isSelectionMode: Bool,
         selectedIds: Set<Int64>,
         s: Strings,
-        onEnterSelectionMode: @escaping () -> Void
+        onEnterSelectionMode: @escaping () -> Void,
+        onRequestPaywall: @escaping (String) -> Void
     ) {
         self.viewModel = viewModel
         self.isSelectionMode = isSelectionMode
         self.selectedIds = selectedIds
         self.s = s
         self.onEnterSelectionMode = onEnterSelectionMode
+        self.onRequestPaywall = onRequestPaywall
         _useSelectedOnly = State(initialValue: isSelectionMode && !selectedIds.isEmpty)
         _contentOption = State(initialValue: viewModel.isRecordOnly ? .sourceOnly : .bilingual)
     }
 
     var body: some View {
+        let canExportFile = ProGate.canExportSubtitleFile(isPro: viewModel.store.isPro)
         NavigationStack {
             List {
                 Section(s.exportScopeHeader) {
@@ -941,8 +1130,17 @@ private struct ExportOptionsSheet: View {
                         }
                         .listRowBackground(Theme.card)
                     }
-                    Toggle(s.exportIncludeTimestamps, isOn: $includeTimestamps)
-                        .listRowBackground(Theme.card)
+                    Picker("export.format", selection: $fileFormat) {
+                        Text(verbatim: ".SRT").tag(ExportFileFormat.srt)
+                        Text(verbatim: ".TXT").tag(ExportFileFormat.txt)
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Theme.card)
+
+                    if fileFormat == .txt {
+                        Toggle(s.exportIncludeTimestamps, isOn: $includeTimestamps)
+                            .listRowBackground(Theme.card)
+                    }
                 }
 
                 Section {
@@ -961,22 +1159,36 @@ private struct ExportOptionsSheet: View {
                     .listRowBackground(Theme.card)
 
                     Button {
+                        if !canExportFile {
+                            onRequestPaywall(String(
+                                localized: "paywall.trigger_export",
+                                defaultValue: "匯出 SRT / TXT 字幕檔為 Pro 專屬功能，一次買斷永久解鎖。"
+                            ))
+                            return
+                        }
                         let ids: Set<Int64>? = useSelectedOnly ? selectedIds : nil
-                        let text = viewModel.transcriptText(
+                        let fileURL = viewModel.createExportFileURL(
                             selectedIds: ids,
                             contentOption: contentOption,
-                            includeTimestamps: includeTimestamps
+                            includeTimestamps: includeTimestamps,
+                            format: fileFormat
                         )
                         dismiss()
-                        if !text.isEmpty {
+                        if let fileURL {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                                ShareSheet.present(text: text)
+                                ShareSheet.present(items: [fileURL])
                             }
                         }
                     } label: {
-                        Label(s.exportShareAction, systemImage: "square.and.arrow.up")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, alignment: .center)
+                        HStack(spacing: 6) {
+                            Image(systemName: canExportFile ? "square.and.arrow.up" : "lock.fill")
+                            Text(canExportFile ? "\(s.exportShareAction) (.\(fileFormat.fileExtension.uppercased()))" : "\(s.exportShareAction) (PRO)")
+                                .font(.body.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                        .foregroundColor(canExportFile ? Theme.accent : Theme.warning)
+                        .frame(maxWidth: .infinity, alignment: .center)
                     }
                     .listRowBackground(Theme.card)
                 }
@@ -1109,6 +1321,14 @@ private struct StatusRow: View {
     let s: Strings
 
     private var status: (text: String, dot: Color) {
+        if viewModel.settings.audioInputMode == .internalAudio {
+            if viewModel.isBroadcastConnected {
+                return (s.pipStatusConnected, Theme.okDot)
+            }
+            if viewModel.isInternalAudioActive {
+                return (s.pipStatusWaiting, Theme.warning)
+            }
+        }
         if viewModel.isListening {
             if viewModel.isAudioInterrupted { return (s.statusInterrupted, Theme.warning) }
             if viewModel.isMicSilent { return (s.statusNoInput, Theme.warning) }
@@ -1153,6 +1373,17 @@ private struct StatusRow: View {
                     .padding(.vertical, 2)
                     .background(Capsule().fill(Theme.warning.opacity(0.14)))
                     .lineLimit(1)
+                    .fixedSize()
+            }
+            if viewModel.isListening, let rem = viewModel.freeSessionRemainingSeconds {
+                let mins = rem / 60
+                let secs = rem % 60
+                Text(String(format: "%02d:%02d", mins, secs))
+                    .font(.caption2.monospacedDigit().weight(.bold))
+                    .foregroundColor(rem <= 30 ? Color(hex: 0xFCA5A5) : Theme.warning)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(rem <= 30 ? Color(hex: 0x451A1A) : Theme.warning.opacity(0.16)))
                     .fixedSize()
             }
             Spacer(minLength: 6)
@@ -1399,15 +1630,354 @@ private extension View {
     }
 }
 
+/// 停止收音後的原文編輯面板：修正 ASR 誤聽字詞並選擇是否立即重新翻譯（與 Android 版同步）
+private struct EditSubtitleSourceSheet: View {
+    let entry: SubtitleEntry
+    let directionBadge: String
+    let canRetranslate: Bool
+    let onSave: (_ newText: String, _ retranslate: Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var draftText: String
+
+    init(
+        entry: SubtitleEntry,
+        directionBadge: String,
+        canRetranslate: Bool,
+        onSave: @escaping (_ newText: String, _ retranslate: Bool) -> Void
+    ) {
+        self.entry = entry
+        self.directionBadge = directionBadge
+        self.canRetranslate = canRetranslate
+        self.onSave = onSave
+        _draftText = State(initialValue: entry.source)
+    }
+
+    private var isValid: Bool {
+        !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("edit.source_hint")
+                        .font(.footnote)
+                        .foregroundColor(Theme.textSecondary)
+                    Spacer()
+                    Text(directionBadge)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(Theme.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Theme.accent.opacity(0.16)))
+                }
+
+                TextEditor(text: $draftText)
+                    .font(.body)
+                    .foregroundColor(Theme.textPrimary)
+                    .scrollContentBackground(.hidden)
+                    .padding(10)
+                    .frame(minHeight: 120)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.card))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.cardBorder, lineWidth: 1))
+
+                HStack(spacing: 12) {
+                    Button {
+                        onSave(draftText, false)
+                        dismiss()
+                    } label: {
+                        Text("edit.save_only")
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.control))
+                    }
+                    .disabled(!isValid)
+
+                    if canRetranslate {
+                        Button {
+                            onSave(draftText, true)
+                            dismiss()
+                        } label: {
+                            Text("edit.save_retranslate")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundColor(Theme.onAccent)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.accent))
+                        }
+                        .disabled(!isValid)
+                    }
+                }
+
+                Spacer()
+            }
+            .padding(16)
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle(Text("edit.source_title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Text("common.close")
+                    }
+                }
+            }
+            .toolbarBackground(Theme.background, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+        }
+        .preferredColorScheme(.dark)
+        .tint(Theme.accent)
+    }
+}
+
+// MARK: - 收音來源切換（外部麥克風 / 手機聲音畫中畫）與 ReplayKit + PiP 控制列
+
+private struct AudioInputModeBar: View {
+    let selected: AudioInputMode
+    let isBroadcastConnected: Bool
+    let s: Strings
+    let onSelect: (AudioInputMode) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            modeChip(
+                mode: .microphone,
+                icon: "mic.fill",
+                title: s.audioModeMic,
+                showConnectedDot: false
+            )
+            modeChip(
+                mode: .internalAudio,
+                icon: "pip.enter",
+                title: s.audioModeInternal,
+                showConnectedDot: isBroadcastConnected
+            )
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.cardBorder, lineWidth: 1))
+    }
+
+    private func modeChip(mode: AudioInputMode, icon: String, title: String, showConnectedDot: Bool) -> some View {
+        let isSelected = (selected == mode)
+        return Button {
+            onSelect(mode)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.caption.weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                if showConnectedDot {
+                    Circle()
+                        .fill(Theme.okDot)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .foregroundColor(isSelected ? Theme.accent : Theme.textSecondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isSelected ? Theme.accent.opacity(0.18) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(isSelected ? Theme.accent.opacity(0.7) : Color.clear, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct InternalAudioPiPControls: View {
+    @ObservedObject var viewModel: SubtitleViewModel
+    @ObservedObject var pipController: PiPSubtitleController
+    let s: Strings
+    let onRequestPaywall: () -> Void
+    let leadingControl: AnyView
+    let trailingControl: AnyView
+
+    var body: some View {
+        VStack(spacing: 8) {
+            // 步驟 1：系統螢幕廣播啟動／停止按鈕（由原生 RPSystemBroadcastPickerView 直接接收點擊）
+            ZStack {
+                HStack(spacing: 8) {
+                    Image(systemName: viewModel.isBroadcastConnected ? "waveform.circle.fill" : "record.circle")
+                        .font(.system(size: 17, weight: .bold))
+                    Text(viewModel.isBroadcastConnected ? s.pipBroadcastConnected : s.pipStartBroadcast)
+                        .font(.subheadline.weight(.bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                }
+                .foregroundColor(viewModel.isBroadcastConnected ? Theme.okText : Theme.onAccent)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(viewModel.isBroadcastConnected ? Theme.okBackground : Theme.accent)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .stroke(viewModel.isBroadcastConnected ? Theme.okDot : Color.clear, lineWidth: 1.2)
+                )
+
+                SystemBroadcastPickerOverlay(preferredExtensionBundleId: viewModel.broadcastExtensionBundleId)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+            }
+            .frame(height: 44)
+
+            // 步驟 2：開啟／關閉畫中畫浮窗 + 雙語／僅譯即時切換
+            HStack(spacing: 8) {
+                Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    if !pipController.isPiPActive && !viewModel.hasDailyFreeQuotaRemaining() {
+                        onRequestPaywall()
+                    } else {
+                        viewModel.togglePiPOverlay()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: pipController.isPiPActive ? "pip.exit" : "pip.enter")
+                            .font(.system(size: 14, weight: .bold))
+                        Text(pipController.isPiPActive ? s.pipCloseWindow : s.pipOpenWindow)
+                            .font(.footnote.weight(.bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .foregroundColor(pipController.isPiPActive ? Theme.warning : Theme.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(pipController.isPiPActive ? Theme.warning.opacity(0.16) : Theme.control)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(pipController.isPiPActive ? Theme.warning : Theme.controlBorder, lineWidth: 1)
+                    )
+                }
+                .disabled(!pipController.isPiPSupported)
+
+                if !viewModel.isRecordOnly {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        viewModel.togglePiPTranslationOnly()
+                    } label: {
+                        Text(viewModel.settings.pipTranslationOnly ? s.pipTransOnlyBadge : s.pipBilingualBadge)
+                            .font(.footnote.weight(.bold))
+                            .foregroundColor(Theme.accent)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .padding(.horizontal, 14)
+                            .frame(height: 40)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(Theme.accent.opacity(0.16))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(Theme.accent.opacity(0.6), lineWidth: 1)
+                            )
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                leadingControl
+                Text(s.pipHint)
+                    .font(.caption2)
+                    .foregroundColor(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity)
+                trailingControl
+            }
+        }
+    }
+}
+
+private struct LandscapePiPButtons: View {
+    @ObservedObject var viewModel: SubtitleViewModel
+    @ObservedObject var pipController: PiPSubtitleController
+    let s: Strings
+    let onRequestPaywall: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                VStack(spacing: 2) {
+                    Image(systemName: viewModel.isBroadcastConnected ? "waveform.circle.fill" : "record.circle")
+                        .font(.system(size: 22, weight: .bold))
+                    Text(viewModel.isBroadcastConnected ? "ON" : "REC")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                .foregroundColor(viewModel.isBroadcastConnected ? Theme.okText : Theme.onAccent)
+                .frame(width: 62, height: 52)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(viewModel.isBroadcastConnected ? Theme.okBackground : Theme.accent)
+                )
+
+                SystemBroadcastPickerOverlay(preferredExtensionBundleId: viewModel.broadcastExtensionBundleId)
+                    .frame(width: 62, height: 52)
+            }
+            .frame(width: 62, height: 52)
+
+            Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                if !pipController.isPiPActive && !viewModel.hasDailyFreeQuotaRemaining() {
+                    onRequestPaywall()
+                } else {
+                    viewModel.togglePiPOverlay()
+                }
+            } label: {
+                VStack(spacing: 2) {
+                    Image(systemName: pipController.isPiPActive ? "pip.exit" : "pip.enter")
+                        .font(.system(size: 16, weight: .bold))
+                    Text("PiP")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                .foregroundColor(pipController.isPiPActive ? Theme.warning : Theme.accent)
+                .frame(width: 62, height: 46)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Theme.control)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(pipController.isPiPActive ? Theme.warning : Theme.controlBorder, lineWidth: 1)
+                )
+            }
+            .disabled(!pipController.isPiPSupported)
+        }
+    }
+}
+
 /// 系統分享面板（在按下時才產生逐字稿，避免每次畫面更新都重算）
 enum ShareSheet {
     @MainActor
     static func present(text: String) {
+        present(items: [text])
+    }
+
+    @MainActor
+    static func present(items: [Any]) {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow),
               var top = window.rootViewController else { return }
         while let presented = top.presentedViewController { top = presented }
-        let controller = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
         controller.popoverPresentationController?.sourceView = top.view
         controller.popoverPresentationController?.sourceRect = CGRect(
             x: top.view.bounds.midX, y: top.view.bounds.maxY - 80, width: 0, height: 0

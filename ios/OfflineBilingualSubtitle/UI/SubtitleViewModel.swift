@@ -25,6 +25,14 @@ enum LlmStatus: Equatable {
     case failed(AppFailure)
 }
 
+enum ExportFileFormat: String, CaseIterable, Identifiable {
+    case txt
+    case srt
+
+    var id: String { rawValue }
+    var fileExtension: String { rawValue }
+}
+
 /// 可關閉的提示
 enum Notice: Equatable {
     case micDenied
@@ -84,6 +92,10 @@ final class SubtitleViewModel: ObservableObject {
     let settings: AppSettings
     let memoryProfile = DeviceMemoryProfile.current
     let level = AudioLevelMonitor()
+    let store = StoreManager.shared
+    let downloadManager = ModelDownloadManager.shared
+    let tts = SpeechSynthesizerManager.shared
+    let pipController = PiPSubtitleController()
 
     @Published private(set) var activeAsrConfig: ResolvedAsrConfig?
     @Published private(set) var hasVadModel = false
@@ -97,10 +109,18 @@ final class SubtitleViewModel: ObservableObject {
     @Published private(set) var importingModelName: String?
 
     @Published private(set) var isListening = false
+    /// 是否正在手機內部音訊（ReplayKit + PiP 畫中畫）模式運行中
+    @Published private(set) var isInternalAudioActive = false
+    /// BroadcastUploadExtension 是否已連上本機 127.0.0.1 正在串流系統音訊
+    @Published private(set) var isBroadcastConnected = false
     /// 收音被系統中斷（來電、Siri、鬧鐘），中斷結束後自動恢復
     @Published private(set) var isAudioInterrupted = false
     /// 麥克風一直收到全靜音（例如被其他 App 佔用）
     @Published private(set) var isMicSilent = false
+    /// 免費版單次收音剩餘秒數（Pro 或未收音時為 nil）
+    @Published private(set) var freeSessionRemainingSeconds: Int?
+    /// 免費版單次收音是否剛觸發 5 分鐘上限並自動暫停
+    @Published private(set) var freeLimitReached = false
 
     /// 即時草稿（中文已轉成設定的簡繁）
     @Published private(set) var draftText = ""
@@ -112,12 +132,14 @@ final class SubtitleViewModel: ObservableObject {
     private let storage = ModelStorageManager.shared
     private let converter = ChineseConverter.shared
     private let audioInput: AudioInput
+    private let broadcastReceiver = BroadcastAudioReceiver()
     /// Debug 版用音檔代替麥克風（自動化測試），不需要麥克風權限
     private let usesTestAudio: Bool
     private let asrEngine = SherpaAsrEngine()
     private let llamaTranslator = LlamaTranslator()
 
     private var cachedBundle: AsrModelBundle?
+    private var activeLlmModelURL: URL?
     private var nextEntryId: Int64 = 1
     private var draftRaw = ""
     /// 目前畫面上的中文用字；設定改了之後，詞庫載好才換過去
@@ -131,11 +153,13 @@ final class SubtitleViewModel: ObservableObject {
     private var lastForeignTarget: TargetLanguage = .en
 
     private var settingsObserver: AnyCancellable?
+    private var proObserver: AnyCancellable?
     private var asrLoadGeneration = 0
     private var llmLoadGeneration = 0
     /// 切換模式前正在收音：新模式載入後自動接著收音
     private var resumeListeningAfterLoad = false
     private var toastTask: Task<Void, Never>?
+    private var freeSessionTimerTask: Task<Void, Never>?
 
     private var pendingJobs: [TranslationJob] = [] {
         didSet { syncPendingCount() }
@@ -174,6 +198,23 @@ final class SubtitleViewModel: ObservableObject {
         return false
     }
 
+    var broadcastExtensionBundleId: String {
+        "\(Bundle.main.bundleIdentifier ?? "com.bilingual.subtitle").BroadcastUpload"
+    }
+
+    var localizedModeSummary: String {
+        let s = settings.strings
+        let src = settings.sourceLanguage.shortLabel(s)
+        if isRecordOnly {
+            return "\(src) · \(s.recordOnlyShort)"
+        }
+        let tgt = settings.targetLanguage.shortCode(s)
+        if effectiveBidirectional {
+            return "\(src) ↔ \(tgt)"
+        }
+        return "\(src) → \(tgt)"
+    }
+
     init(settings: AppSettings) {
         self.settings = settings
         appliedScript = settings.chineseScript
@@ -201,12 +242,35 @@ final class SubtitleViewModel: ObservableObject {
         storage.writeReadmeIfNeeded(
             fileName: s.readmeFileName,
             body: s.readmeBody,
-            knownFileNames: [Strings.zhHant, Strings.zhHans, Strings.en].map(\.readmeFileName)
+            knownFileNames: [Strings.zhHant, Strings.zhHans, Strings.en, Strings.ja, Strings.ko].map(\.readmeFileName)
         )
         // objectWillChange 在值改變「之前」送出，排到下一輪主執行緒再讀，才拿得到新值
         settingsObserver = settings.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.applySettings() }
+        downloadManager.onModelChanged = { [weak self] in
+            self?.rescanModels()
+        }
+        let initialUsed = ProGate.getDailyUsedSeconds()
+        freeSessionRemainingSeconds = ProGate.remainingDailyFreeSeconds(usedSeconds: initialUsed, isPro: store.isPro)
+        freeLimitReached = ProGate.hasReachedDailyFreeLimit(usedSeconds: initialUsed, isPro: store.isPro)
+        proObserver = store.$isPro
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] isPro in
+                guard let self else { return }
+                if isPro {
+                    self.freeSessionTimerTask?.cancel()
+                    self.freeSessionTimerTask = nil
+                    self.freeSessionRemainingSeconds = nil
+                    self.freeLimitReached = false
+                } else {
+                    let used = ProGate.getDailyUsedSeconds()
+                    self.freeSessionRemainingSeconds = ProGate.remainingDailyFreeSeconds(usedSeconds: used, isPro: false)
+                    self.freeLimitReached = ProGate.hasReachedDailyFreeLimit(usedSeconds: used, isPro: false)
+                }
+                self.pushPiPSnapshot()
+            }
         refreshAndInitializeAll()
     }
 
@@ -243,6 +307,7 @@ final class SubtitleViewModel: ObservableObject {
         }
 
         syncAsrWithSettings()
+        pushPiPSnapshot()
     }
 
     private func applyScript(_ script: ChineseScript) {
@@ -253,6 +318,7 @@ final class SubtitleViewModel: ObservableObject {
             entries[index].translation = displayTranslation(entries[index].translationRaw, target: entries[index].targetLanguage)
         }
         draftText = display(draftRaw, script: appliedScript)
+        pushPiPSnapshot()
     }
 
     private func display(_ raw: String, script: ChineseScript) -> String {
@@ -380,6 +446,9 @@ final class SubtitleViewModel: ObservableObject {
             asrLoadGeneration += 1
             resumeListeningAfterLoad = false
             await stopListeningInternal()
+            if isInternalAudioActive {
+                await stopInternalAudioSession()
+            }
             activeAsrConfig = nil
             asrStatus = bundle.hasVad ? .missingEngine : .missingVad
             return
@@ -402,7 +471,13 @@ final class SubtitleViewModel: ObservableObject {
             asrStatus = .ready
             if resumeListeningAfterLoad {
                 resumeListeningAfterLoad = false
-                startListening()
+                if settings.audioInputMode == .internalAudio {
+                    startInternalAudioSession()
+                } else {
+                    startListening()
+                }
+            } else if settings.audioInputMode == .internalAudio && !isInternalAudioActive {
+                startInternalAudioSession()
             }
         } catch {
             guard generation == asrLoadGeneration else { return }
@@ -417,11 +492,13 @@ final class SubtitleViewModel: ObservableObject {
         let loadable = models.filter { canLoadLlmModel($0) }
 
         let preferred: URL? = if memoryProfile.isCompactMemoryDevice {
-            loadable.first { $0.lastPathComponent.localizedCaseInsensitiveContains("0.6B") }
+            loadable.first { $0.lastPathComponent.localizedCaseInsensitiveContains("Qwen3.5-0.8B") }
+                ?? loadable.first { $0.lastPathComponent.localizedCaseInsensitiveContains("0.6B") }
                 ?? loadable.first { $0.lastPathComponent.localizedCaseInsensitiveContains("Q4_K_M") }
                 ?? loadable.first
         } else {
-            loadable.first { $0.lastPathComponent.localizedCaseInsensitiveContains("Qwen3-1.7B") && $0.lastPathComponent.localizedCaseInsensitiveContains("Q4") }
+            loadable.first { $0.lastPathComponent.localizedCaseInsensitiveContains("Hy-MT") }
+                ?? loadable.first { $0.lastPathComponent.localizedCaseInsensitiveContains("Qwen3.5-0.8B") }
                 ?? loadable.first { $0.lastPathComponent.localizedCaseInsensitiveContains("Qwen3-1.7B") }
                 ?? loadable.first
         }
@@ -446,6 +523,10 @@ final class SubtitleViewModel: ObservableObject {
         memoryProfile.canLoadLlm(modelFileBytes: storage.fileSize(of: url))
     }
 
+    func isLlmLockedByPro(_ url: URL) -> Bool {
+        !ProGate.canUseLlmModel(url: url, fileSizeBytes: storage.fileSize(of: url), isPro: store.isPro)
+    }
+
     func loadLlmModel(at url: URL) async {
         let fileBytes = storage.fileSize(of: url)
         guard memoryProfile.canLoadLlm(modelFileBytes: fileBytes) else {
@@ -465,16 +546,19 @@ final class SubtitleViewModel: ObservableObject {
         let generation = llmLoadGeneration
         llamaTranslator.cancelCurrentTranslation()
         llmStatus = .loading(model: url.lastPathComponent)
+        let shouldForceCpu = settings.audioInputMode == .internalAudio
         do {
-            try await llamaTranslator.loadModel(at: url, config: .adaptiveDefault())
+            try await llamaTranslator.loadModel(at: url, forceCPU: shouldForceCpu)
             guard generation == llmLoadGeneration else { return }
             availableLlmModels = storage.scanLlmModels()
+            activeLlmModelURL = url
             activeLlmModelName = url.lastPathComponent
             llmStatus = .ready(model: url.lastPathComponent)
             queueUntranslatedEntries()
             pumpTranslationQueueIfNeeded()
         } catch {
             guard generation == llmLoadGeneration else { return }
+            activeLlmModelURL = nil
             activeLlmModelName = nil
             llmStatus = .failed(AppFailure(error))
             stopQueuedTranslations()
@@ -500,9 +584,186 @@ final class SubtitleViewModel: ObservableObject {
         }
     }
 
+    // MARK: - 收音來源切換（外部麥克風 / 手機內部聲音 + 畫中畫 PiP）
+
+    func setAudioInputMode(_ mode: AudioInputMode) {
+        guard settings.audioInputMode != mode else { return }
+        let previousMode = settings.audioInputMode
+        settings.audioInputMode = mode
+
+        Task {
+            if previousMode == .microphone && isListening {
+                await stopListeningInternal()
+            } else if previousMode == .internalAudio && isInternalAudioActive {
+                await stopInternalAudioSession()
+            }
+
+            // 切換至手機內音時將 LLM 切為純 CPU 模式，避免背景翻譯呼叫 Metal GPU 被 iOS 終止；
+            // 切回麥克風前景模式時自動恢復 Metal GPU 全速加速。
+            if let modelURL = activeLlmModelURL, llamaTranslator.isCpuOnlyMode != (mode == .internalAudio) {
+                await loadLlmModel(at: modelURL)
+            }
+
+            if mode == .internalAudio && asrStatus == .ready {
+                startInternalAudioSession()
+            }
+            pushPiPSnapshot()
+        }
+    }
+
+    func startInternalAudioSession() {
+        guard !isInternalAudioActive else {
+            pushPiPSnapshot()
+            return
+        }
+        guard asrEngine.isInitialized, asrStatus == .ready else {
+            resumeListeningAfterLoad = true
+            return
+        }
+
+        let currentUsed = ProGate.getDailyUsedSeconds()
+        if ProGate.hasReachedDailyFreeLimit(usedSeconds: currentUsed, isPro: store.isPro) {
+            freeSessionRemainingSeconds = 0
+            freeLimitReached = true
+            pushPiPSnapshot()
+            return
+        }
+
+        asrEngine.resetSession()
+        tts.stop()
+        notice = nil
+        freeLimitReached = false
+        setDraft("")
+
+        do {
+            try broadcastReceiver.start(
+                onAudioChunk: { [weak self] chunk in
+                    guard let self else { return }
+                    self.asrEngine.enqueueAudioChunk(
+                        chunk,
+                        onSpeechStateChanged: { _ in },
+                        onDraftUpdated: { [weak self] draft in
+                            Task { @MainActor in self?.setDraft(draft) }
+                        },
+                        onSentenceFinalized: { [weak self] result in
+                            Task { @MainActor in self?.handleFinalizedSentence(result) }
+                        }
+                    )
+                },
+                onMeterUpdated: { [weak self] meter in
+                    Task { @MainActor in
+                        self?.level.meter = meter
+                    }
+                },
+                onConnectionChanged: { [weak self] connected in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        self.isBroadcastConnected = connected
+                        if connected {
+                            self.notice = nil
+                            self.startFreeSessionTimerIfNeeded()
+                        } else {
+                            self.level.meter = AudioMeterState()
+                            await self.flushPendingSpeech()
+                        }
+                        self.pushPiPSnapshot()
+                    }
+                }
+            )
+            isInternalAudioActive = true
+            isListening = true
+            isAudioInterrupted = false
+            isMicSilent = false
+            pipController.setAutoStartOnBackground(true)
+            pushPiPSnapshot()
+            startFreeSessionTimerIfNeeded()
+        } catch {
+            isInternalAudioActive = false
+            isListening = false
+            notice = .cannotStartListening(AppFailure(error))
+        }
+    }
+
+    func stopInternalAudioSession() async {
+        freeSessionTimerTask?.cancel()
+        freeSessionTimerTask = nil
+        let used = ProGate.getDailyUsedSeconds()
+        freeSessionRemainingSeconds = ProGate.remainingDailyFreeSeconds(usedSeconds: used, isPro: store.isPro)
+
+        broadcastReceiver.stop()
+        pipController.setAutoStartOnBackground(false)
+        isInternalAudioActive = false
+        isBroadcastConnected = false
+        isListening = false
+        isAudioInterrupted = false
+        isMicSilent = false
+        level.meter = AudioMeterState()
+        await flushPendingSpeech()
+        pushPiPSnapshot()
+    }
+
+    func togglePiPOverlay() {
+        if !pipController.isPiPActive && !hasDailyFreeQuotaRemaining() {
+            return
+        }
+        if !isInternalAudioActive {
+            startInternalAudioSession()
+        }
+        pushPiPSnapshot()
+        if pipController.isPiPActive {
+            pipController.stopPiP()
+        } else {
+            pipController.startPiP()
+        }
+    }
+
+    func togglePiPTranslationOnly() {
+        settings.pipTranslationOnly.toggle()
+        pushPiPSnapshot()
+    }
+
+    func pushPiPSnapshot() {
+        let s = settings.strings
+        let items = entries.suffix(6).map { entry in
+            PiPSubtitleItem(
+                id: entry.id,
+                source: entry.source,
+                translation: entry.translation,
+                isRecordOnly: entry.isRecordOnly,
+                isTranslating: entry.isTranslating
+            )
+        }
+        pipController.update(snapshot: PiPSubtitleSnapshot(
+            modeLabel: localizedModeSummary,
+            items: items,
+            draftText: draftText,
+            isRecordOnly: isRecordOnly,
+            isBroadcastConnected: isBroadcastConnected,
+            translationOnly: settings.pipTranslationOnly,
+            captionSize: settings.captionSize,
+            freeRemainingSeconds: freeSessionRemainingSeconds,
+            freeLimitReached: freeLimitReached,
+            bilingualBadge: s.pipBilingualBadge,
+            translationOnlyBadge: s.pipTransOnlyBadge,
+            waitingBroadcastText: s.pipWaitingBroadcast,
+            waitingAudioText: s.pipWaitingAudio,
+            listeningLiveText: s.pipListeningLive,
+            translatingText: s.translating,
+            freeLimitBannerText: s.pipFreeLimitBanner
+        ))
+    }
+
     // MARK: - 收音
 
     func toggleListening() {
+        if settings.audioInputMode == .internalAudio {
+            if isInternalAudioActive {
+                Task { await stopInternalAudioSession() }
+            } else {
+                startInternalAudioSession()
+            }
+            return
+        }
         if isListening {
             Task { await stopListeningInternal() }
         } else {
@@ -543,8 +804,17 @@ final class SubtitleViewModel: ObservableObject {
             return
         }
 
+        let currentUsed = ProGate.getDailyUsedSeconds()
+        if ProGate.hasReachedDailyFreeLimit(usedSeconds: currentUsed, isPro: store.isPro) {
+            freeSessionRemainingSeconds = 0
+            freeLimitReached = true
+            return
+        }
+
         asrEngine.resetSession()
+        tts.stop()
         notice = nil
+        freeLimitReached = false
         setDraft("")
 
         let sensitivityBox = self.sensitivityBox
@@ -580,6 +850,7 @@ final class SubtitleViewModel: ObservableObject {
             isAudioInterrupted = false
             isListening = true
             UIApplication.shared.isIdleTimerDisabled = true
+            startFreeSessionTimerIfNeeded()
         } catch {
             isListening = false
             UIApplication.shared.isIdleTimerDisabled = false
@@ -587,7 +858,90 @@ final class SubtitleViewModel: ObservableObject {
         }
     }
 
+    func hasDailyFreeQuotaRemaining() -> Bool {
+        if store.isPro { return true }
+        let used = ProGate.getDailyUsedSeconds()
+        let remaining = ProGate.remainingDailyFreeSeconds(usedSeconds: used, isPro: false) ?? 0
+        freeSessionRemainingSeconds = remaining
+        freeLimitReached = remaining <= 0
+        return remaining > 0
+    }
+
+    #if DEBUG
+    func resetDebugDailyQuota() {
+        ProGate.resetDailyUsage()
+        freeSessionRemainingSeconds = ProGate.remainingDailyFreeSeconds(usedSeconds: 0, isPro: store.isPro)
+        freeLimitReached = false
+    }
+    #endif
+
+    private func startFreeSessionTimerIfNeeded() {
+        freeSessionTimerTask?.cancel()
+        freeSessionTimerTask = nil
+        guard !store.isPro else {
+            freeSessionRemainingSeconds = nil
+            return
+        }
+        let initialUsed = ProGate.getDailyUsedSeconds()
+        freeSessionRemainingSeconds = ProGate.remainingDailyFreeSeconds(usedSeconds: initialUsed, isPro: false)
+        freeSessionTimerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled, let self, self.isListening else { break }
+                // 手機內音模式下，僅於螢幕廣播已連線收音時才扣每日免費額度，等待連線不浪費時間
+                if self.isInternalAudioActive && !self.isBroadcastConnected {
+                    continue
+                }
+                if self.store.isPro {
+                    self.freeSessionRemainingSeconds = nil
+                    self.freeLimitReached = false
+                    self.pushPiPSnapshot()
+                    break
+                }
+                let used = ProGate.recordUsageSeconds(1)
+                self.freeSessionRemainingSeconds = ProGate.remainingDailyFreeSeconds(usedSeconds: used, isPro: false)
+                if ProGate.hasReachedDailyFreeLimit(usedSeconds: used, isPro: false) {
+                    if self.isInternalAudioActive {
+                        self.broadcastReceiver.stop()
+                        self.isBroadcastConnected = false
+                        self.isListening = false
+                        self.freeLimitReached = true
+                        self.pushPiPSnapshot()
+                    } else {
+                        await self.stopListeningInternal()
+                        self.freeLimitReached = true
+                    }
+                    break
+                } else if self.isInternalAudioActive {
+                    self.pushPiPSnapshot()
+                }
+            }
+        }
+    }
+
+    func dismissFreeLimitNotice() {
+        freeLimitReached = false
+    }
+
+    func speakEntry(_ entry: SubtitleEntry) {
+        if isListening {
+            Task { await stopListeningInternal() }
+        }
+        let useTranslation = !entry.translation.isEmpty && !entry.targetLanguage.isRecordOnly
+        let text = useTranslation ? entry.translation : entry.source
+        let langCode = useTranslation
+            ? SpeechSynthesizerManager.languageCode(for: entry.targetLanguage)
+            : SpeechSynthesizerManager.languageCode(for: entry.sourceLanguage)
+        tts.speak(text: text, languageCode: langCode)
+    }
+
     private func stopListeningInternal() async {
+        // 手機內音（ReplayKit + PiP）由 stopInternalAudioSession() 管理，避免切換來源語種時意外中斷廣播連線
+        if isInternalAudioActive { return }
+        freeSessionTimerTask?.cancel()
+        freeSessionTimerTask = nil
+        let used = ProGate.getDailyUsedSeconds()
+        freeSessionRemainingSeconds = ProGate.remainingDailyFreeSeconds(usedSeconds: used, isPro: store.isPro)
         guard isListening else { return }
         audioInput.stopCapture()
         isListening = false
@@ -630,6 +984,11 @@ final class SubtitleViewModel: ObservableObject {
     func handleScenePhaseChange(_ phase: ScenePhase) {
         switch phase {
         case .background:
+            // 手機內部聲音（ReplayKit + PiP）模式使用純 CPU 推論與背景音訊保活，進背景須持續辨識與翻譯
+            if isInternalAudioActive {
+                pushPiPSnapshot()
+                return
+            }
             guard !isInBackground else { return }
             isInBackground = true
             llamaTranslator.cancelCurrentTranslation()
@@ -641,7 +1000,9 @@ final class SubtitleViewModel: ObservableObject {
             let returningFromBackground = isInBackground
             isInBackground = false
             pumpTranslationQueueIfNeeded()
-            if returningFromBackground && resumeListeningOnForeground {
+            if isInternalAudioActive {
+                pushPiPSnapshot()
+            } else if returningFromBackground && resumeListeningOnForeground {
                 resumeListeningOnForeground = false
                 requestMicrophonePermissionAndStart()
             } else if isListening {
@@ -662,6 +1023,7 @@ final class SubtitleViewModel: ObservableObject {
         setDraft("")
         entries.removeAll()
         notice = nil
+        pushPiPSnapshot()
     }
 
     func formatSingleEntry(_ entry: SubtitleEntry) -> String {
@@ -723,6 +1085,89 @@ final class SubtitleViewModel: ObservableObject {
         return blocks.joined(separator: separator)
     }
 
+    /// 格式化標準 SubRip (.srt) 字幕檔
+    func srtTranscriptText(
+        selectedIds: Set<Int64>? = nil,
+        contentOption: ExportContentOption? = nil
+    ) -> String {
+        let option = contentOption ?? (isRecordOnly ? .sourceOnly : .bilingual)
+        let list = selectedIds.map { ids in entries.filter { ids.contains($0.id) } } ?? entries
+        guard let firstTimestamp = list.first?.timestamp else { return "" }
+
+        func formatSrt(_ seconds: TimeInterval) -> String {
+            let clamped = max(0, Int((seconds * 1000).rounded()))
+            let h = clamped / 3_600_000
+            let m = (clamped % 3_600_000) / 60_000
+            let s = (clamped % 60_000) / 1_000
+            let ms = clamped % 1_000
+            return String(format: "%02d:%02d:%02d,%03d", h, m, s, ms)
+        }
+
+        var blocks: [String] = []
+        var index = 1
+        for i in list.indices {
+            let entry = list[i]
+            let body: String
+            switch option {
+            case .sourceOnly:
+                body = entry.source.trimmingCharacters(in: .whitespacesAndNewlines)
+            case .translationOnly:
+                body = entry.translation.trimmingCharacters(in: .whitespacesAndNewlines)
+            case .bilingual:
+                let src = entry.source.trimmingCharacters(in: .whitespacesAndNewlines)
+                let tr = entry.translation.trimmingCharacters(in: .whitespacesAndNewlines)
+                body = (entry.isRecordOnly || tr.isEmpty) ? src : "\(src)\n\(tr)"
+            }
+            guard !body.isEmpty else { continue }
+
+            let startSec = max(0, entry.timestamp.timeIntervalSince(firstTimestamp))
+            let endSec: TimeInterval
+            if i + 1 < list.count {
+                let nextStart = max(startSec + 1.5, list[i + 1].timestamp.timeIntervalSince(firstTimestamp))
+                endSec = max(startSec + 1.2, min(nextStart - 0.1, startSec + 5.0))
+            } else {
+                endSec = startSec + 4.0
+            }
+
+            blocks.append("\(index)\n\(formatSrt(startSec)) --> \(formatSrt(endSec))\n\(body)")
+            index += 1
+        }
+        return blocks.joined(separator: "\n\n")
+    }
+
+    /// 產生可供系統分享／儲存檔案的暫存 `.srt` 或 `.txt` 檔案 URL
+    func createExportFileURL(
+        selectedIds: Set<Int64>? = nil,
+        contentOption: ExportContentOption,
+        includeTimestamps: Bool,
+        format: ExportFileFormat
+    ) -> URL? {
+        let content: String
+        switch format {
+        case .txt:
+            content = transcriptText(
+                selectedIds: selectedIds,
+                contentOption: contentOption,
+                includeTimestamps: includeTimestamps
+            )
+        case .srt:
+            content = srtTranscriptText(selectedIds: selectedIds, contentOption: contentOption)
+        }
+        guard !content.isEmpty else { return nil }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyyMMdd_HHmmss"
+        let prefix = contentOption == .sourceOnly ? "transcript" : "bilingual_subtitle"
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(prefix)_\(df.string(from: Date())).\(format.fileExtension)")
+        do {
+            try content.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
     func copyTranscriptToClipboard(
         selectedIds: Set<Int64>? = nil,
         contentOption: ExportContentOption? = nil,
@@ -762,6 +1207,9 @@ final class SubtitleViewModel: ObservableObject {
             (0x3040...0x30FF).contains($0.value) || (0xAC00...0xD7AF).contains($0.value)
         }
         draftText = hasKanaOrHangul ? raw : display(raw, script: appliedScript)
+        if isInternalAudioActive || pipController.isPiPActive {
+            pushPiPSnapshot()
+        }
     }
 
     // MARK: - 定稿與 5×5 語種路由
@@ -828,6 +1276,55 @@ final class SubtitleViewModel: ObservableObject {
             ))
             pumpTranslationQueueIfNeeded()
         }
+        if isInternalAudioActive || pipController.isPiPActive {
+            pushPiPSnapshot()
+        }
+    }
+
+    /// 停止收音後編輯 ASR 辨識出的原文，並可立即依修改後的原文重新翻譯（與 Android 版同步）
+    @discardableResult
+    func updateEntrySourceText(
+        entryId: Int64,
+        newSourceText: String,
+        retranslate: Bool = true
+    ) -> Bool {
+        guard !isListening else { return false }
+        let cleaned = newSourceText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, let idx = entries.lastIndex(where: { $0.id == entryId }) else { return false }
+
+        let effectiveTarget: TargetLanguage
+        if entries[idx].targetLanguage.isRecordOnly && retranslate {
+            effectiveTarget = settings.lastTranslationTarget.isRecordOnly ? .none : settings.lastTranslationTarget
+        } else {
+            effectiveTarget = entries[idx].targetLanguage
+        }
+        let shouldRetranslate = retranslate && !effectiveTarget.isRecordOnly && isTranslationAvailable
+
+        entries[idx].sourceRaw = cleaned
+        entries[idx].source = displaySource(cleaned, language: entries[idx].sourceLanguage)
+        entries[idx].targetLanguage = effectiveTarget
+        if shouldRetranslate {
+            entries[idx].translationRaw = ""
+            entries[idx].translation = ""
+            entries[idx].failure = nil
+            entries[idx].translationFailed = false
+            entries[idx].isTranslating = true
+        }
+
+        if idx == entries.indices.last {
+            recentContextHistory.removeAll()
+        }
+
+        if shouldRetranslate {
+            pendingJobs.append(TranslationJob(
+                entryId: entryId,
+                sourceLanguage: entries[idx].sourceLanguage,
+                targetLanguage: effectiveTarget,
+                isRetry: true
+            ))
+            pumpTranslationQueueIfNeeded()
+        }
+        return true
     }
 
     /// 手動重新翻譯指定卡片（也支援把「純記錄」卡片單獨補翻為目標語言）
@@ -962,7 +1459,7 @@ final class SubtitleViewModel: ObservableObject {
                         }
                     }
                 } catch {
-                    let interruptedByBackground = isInBackground || UIApplication.shared.applicationState == .background
+                    let interruptedByBackground = isInBackground || (!isInternalAudioActive && UIApplication.shared.applicationState == .background)
                     let interruptedByModelSwitch: Bool = if case .loading = llmStatus { true } else { false }
                     if interruptedByBackground || interruptedByModelSwitch {
                         resetTranslation(id: job.entryId)
@@ -984,6 +1481,9 @@ final class SubtitleViewModel: ObservableObject {
         guard let index = entries.lastIndex(where: { $0.id == id }), entries[index].isTranslating else { return }
         entries[index].translationRaw = raw
         entries[index].translation = displayTranslation(raw, target: entries[index].targetLanguage)
+        if isInternalAudioActive || pipController.isPiPActive {
+            pushPiPSnapshot()
+        }
     }
 
     private func finishTranslation(id: Int64, raw: String?, failed: Bool) {
@@ -994,6 +1494,9 @@ final class SubtitleViewModel: ObservableObject {
         }
         entries[index].isTranslating = false
         entries[index].translationFailed = failed
+        if isInternalAudioActive || pipController.isPiPActive {
+            pushPiPSnapshot()
+        }
     }
 
     private func resetTranslation(id: Int64) {
