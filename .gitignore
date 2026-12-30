@@ -22,3 +22,13 @@ ios/build/
 ios/dist/
 ios/*.xcodeproj/
 ios/*.xcworkspace/
+
+# Windows Python desktop app virtualenv, caches, binaries, and build outputs
+windows/.venv/
+windows/**/__pycache__/
+windows/bin/
+windows/models/
+windows/build/
+windows/dist/
+windows/logs/
+windows/config.json

@@ -1,0 +1,6 @@
+PySide6>=6.7.0
+sherpa-onnx>=1.10.0
+PyAudioWPatch>=0.2.12.6
+numpy>=1.26.0
+opencc>=1.1.9
+requests>=2.31.0
