@@ -143,6 +143,11 @@ final class StoreManager: ObservableObject {
     }
     #endif
 
+    private func applyTransactionEntitlement(valid: Bool) {
+        defaults.set(valid, forKey: StorageKey.cachedPro)
+        isPro = effectiveProStatus(storePurchased: valid)
+    }
+
     private func listenForTransactionUpdates() -> Task<Void, Never> {
         Task.detached(priority: .background) { [weak self] in
             for await verification in Transaction.updates {
@@ -150,11 +155,7 @@ final class StoreManager: ObservableObject {
                 await transaction.finish()
                 if transaction.productID == AppConfig.proProductId {
                     let valid = transaction.revocationDate == nil
-                    await MainActor.run {
-                        guard let self else { return }
-                        self.defaults.set(valid, forKey: StorageKey.cachedPro)
-                        self.isPro = self.effectiveProStatus(storePurchased: valid)
-                    }
+                    await self?.applyTransactionEntitlement(valid: valid)
                 }
             }
         }

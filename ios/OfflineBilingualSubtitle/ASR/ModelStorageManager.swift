@@ -72,13 +72,13 @@ final class ModelStorageManager {
         let vadURL = vadCandidates.first(where: nonEmptyFileExists)
 
         let moonshineDirs: [URL] = [moonshineDir] + (bundledAsrDir.map { [$0.appendingPathComponent("moonshine", isDirectory: true)] } ?? [])
-        let moonshine: MoonshineModelPaths? = moonshineDirs.lazy.compactMap { dir in
+        let moonshine: MoonshineModelPaths? = moonshineDirs.compactMap { dir in
             let msPre = dir.appendingPathComponent("preprocess.onnx")
             let msEnc = dir.appendingPathComponent("encode.int8.onnx")
             let msUnc = dir.appendingPathComponent("uncached_decode.int8.onnx")
             let msCac = dir.appendingPathComponent("cached_decode.int8.onnx")
             let msTok = dir.appendingPathComponent("tokens.txt")
-            guard [msPre, msEnc, msUnc, msCac, msTok].allSatisfy(nonEmptyFileExists) else { return nil }
+            guard [msPre, msEnc, msUnc, msCac, msTok].allSatisfy({ self.nonEmptyFileExists($0) }) else { return nil }
             return MoonshineModelPaths(
                 preprocessor: msPre,
                 encoder: msEnc,
