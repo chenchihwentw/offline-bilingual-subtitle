@@ -644,21 +644,22 @@ private enum ZipArchiveExtractor {
         defer { inflateEnd(&stream) }
 
         var output = Data(capacity: max(expectedSize, 4096))
-        var chunkBuffer = [UInt8](repeating: 0, count: 64 * 1024)
+        let chunkSize = 64 * 1024
+        var chunkBuffer = [UInt8](repeating: 0, count: chunkSize)
 
         try input.withUnsafeBytes { rawInput in
             guard let basePtr = rawInput.bindMemory(to: Bytef.self).baseAddress else { return }
             stream.next_in = UnsafeMutablePointer(mutating: basePtr)
-            stream.avail_in = uInt(input.count)
+            stream.avail_in = uInt(rawInput.count)
 
             while true {
                 let status: Int32 = chunkBuffer.withUnsafeMutableBytes { rawOut in
                     guard let outPtr = rawOut.bindMemory(to: Bytef.self).baseAddress else { return Z_DATA_ERROR }
                     stream.next_out = outPtr
-                    stream.avail_out = uInt(chunkBuffer.count)
+                    stream.avail_out = uInt(rawOut.count)
                     return inflate(&stream, Z_NO_FLUSH)
                 }
-                let produced = chunkBuffer.count - Int(stream.avail_out)
+                let produced = chunkSize - Int(stream.avail_out)
                 if produced > 0 {
                     output.append(chunkBuffer, count: produced)
                 }
