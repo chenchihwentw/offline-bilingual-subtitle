@@ -199,7 +199,7 @@ final class SubtitleViewModel: ObservableObject {
     }
 
     var broadcastExtensionBundleId: String {
-        "\(Bundle.main.bundleIdentifier ?? "com.bilingual.subtitle").BroadcastUpload"
+        "\(Bundle.main.bundleIdentifier ?? AppConfig.bundleId).BroadcastUpload"
     }
 
     var localizedModeSummary: String {

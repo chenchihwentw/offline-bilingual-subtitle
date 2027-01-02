@@ -36,6 +36,15 @@ struct RemoteModelDescriptor: Codable, Hashable, Identifiable {
     let fallbackUrl: String?
     let sha256: String?
     let files: [RemoteModelFile]?
+    let minRamGb: Int?
+
+    var effectiveMinRamGb: Int {
+        if let minRamGb, minRamGb > 0 { return minRamGb }
+        guard category == .llm else { return 0 }
+        if sizeBytes >= 800_000_000 { return 12 }
+        if sizeBytes >= 460_000_000 { return 8 }
+        return 6
+    }
 }
 
 struct RemoteModelsManifest: Codable {
@@ -73,13 +82,14 @@ enum ModelCatalogDefaults {
                     fallbackUrl: "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt",
                     sha256: nil
                 )
-            ]
+            ],
+            minRamGb: nil
         ),
         RemoteModelDescriptor(
             id: "qwen3-0.6b-q4km",
             name: "Qwen3-0.6B-Q4_K_M.gguf",
             category: .llm,
-            summary: "超輕量極速離線翻譯模型（體積最小，入門機型適用）",
+            summary: "超輕量極速離線翻譯模型（6GB RAM 適用，體積最小）",
             sizeBytes: 397_000_000,
             requiresPro: false,
             installSubdir: "llm",
@@ -88,13 +98,14 @@ enum ModelCatalogDefaults {
             url: "https://r2.example.com/models/llm/Qwen3-0.6B-Q4_K_M.gguf",
             fallbackUrl: "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
             sha256: nil,
-            files: nil
+            files: nil,
+            minRamGb: 6
         ),
         RemoteModelDescriptor(
             id: "qwen35-0.8b-q4km",
             name: "Qwen3.5-0.8B-Q4_K_M.gguf",
             category: .llm,
-            summary: "空間與五語平衡推薦模型（串流斷句更穩）",
+            summary: "空間與五語平衡推薦模型（8GB RAM 適用，串流斷句更穩）",
             sizeBytes: 532_500_000,
             requiresPro: false,
             installSubdir: "llm",
@@ -103,13 +114,14 @@ enum ModelCatalogDefaults {
             url: "https://r2.example.com/models/llm/Qwen3.5-0.8B-Q4_K_M.gguf",
             fallbackUrl: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf",
             sha256: nil,
-            files: nil
+            files: nil,
+            minRamGb: 8
         ),
         RemoteModelDescriptor(
             id: "hymt2-1.8b-q3km",
             name: "Hy-MT2-1.8B-Q3_K_M.gguf",
             category: .llm,
-            summary: "1GB 內專業五語翻譯天花板（速度與準確度最佳）",
+            summary: "1GB 內專業五語翻譯天花板（建議 12GB+ RAM，品質最高）",
             sizeBytes: 951_000_000,
             requiresPro: false,
             installSubdir: "llm",
@@ -118,7 +130,8 @@ enum ModelCatalogDefaults {
             url: "https://r2.example.com/models/llm/Hy-MT2-1.8B-Q3_K_M.gguf",
             fallbackUrl: "https://huggingface.co/unsloth/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q3_K_M.gguf",
             sha256: nil,
-            files: nil
+            files: nil,
+            minRamGb: 12
         )
     ]
 }

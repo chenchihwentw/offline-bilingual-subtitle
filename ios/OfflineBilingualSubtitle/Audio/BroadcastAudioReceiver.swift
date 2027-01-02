@@ -13,7 +13,7 @@ final class BroadcastAudioReceiver {
     private static let maxSamplesPerPacket: Int = 65536
     private static let softLimitKnee: Float = 0.72
 
-    private let networkQueue = DispatchQueue(label: "com.bilingual.subtitle.broadcast.receiver", qos: .userInitiated)
+    private let networkQueue = DispatchQueue(label: "com.chenchihwentw.airtrans.broadcast.receiver", qos: .userInitiated)
     private var listener: NWListener?
     private var activeConnection: NWConnection?
     private var receiveBuffer = Data()

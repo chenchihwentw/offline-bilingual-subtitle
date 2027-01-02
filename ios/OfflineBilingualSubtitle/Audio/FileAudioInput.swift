@@ -10,7 +10,7 @@ final class FileAudioInput: AudioInput {
     private static let leadInSamples = 16000 * 6 / 10 // 0.6 秒
 
     private let samples: [Float]
-    private let queue = DispatchQueue(label: "com.bilingual.subtitle.test-audio")
+    private let queue = DispatchQueue(label: "com.chenchihwentw.airtrans.test-audio")
     private var timer: DispatchSourceTimer?
     private var position = 0
 

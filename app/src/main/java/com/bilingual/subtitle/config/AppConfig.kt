@@ -4,7 +4,7 @@ package com.bilingual.subtitle.config
  * 集中管理上架設定常數（未來更換網域、R2 或正式 Bundle ID 只需修改此檔）
  */
 object AppConfig {
-    const val PRO_PRODUCT_ID = "com.bilingual.subtitle.pro"
+    const val PRO_PRODUCT_ID = "com.chenchihwentw.airtrans.pro"
 
     /** 遠端模型清單 JSON（託管於 GitHub Pages / Cloudflare R2，無須重送審即可更新下載網址） */
     const val REMOTE_MODELS_JSON_URL =

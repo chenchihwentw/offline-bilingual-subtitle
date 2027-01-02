@@ -237,7 +237,7 @@ extension Strings {
     }
 
     static let zhHant = Strings(
-        appTitle: "離線雙語字幕",
+        appTitle: "AirTrans",
         offlineBadge: "離線運作",
         settings: "設定",
         captionFrom: "聽",
@@ -450,7 +450,7 @@ extension Strings {
     )
 
     static let zhHans = Strings(
-        appTitle: "离线双语字幕",
+        appTitle: "AirTrans",
         offlineBadge: "离线运作",
         settings: "设置",
         captionFrom: "听",
@@ -663,7 +663,7 @@ extension Strings {
     )
 
     static let en = Strings(
-        appTitle: "Offline Captions",
+        appTitle: "AirTrans",
         offlineBadge: "Offline",
         settings: "Settings",
         captionFrom: "From",
@@ -867,7 +867,7 @@ extension Strings {
         pipCloseWindow: "Close PiP Captions",
         pipBilingualBadge: "Both",
         pipTransOnlyBadge: "Trans",
-        pipWaitingBroadcast: "Tap Start Broadcast in the app and pick Offline Captions",
+        pipWaitingBroadcast: "Tap Start Broadcast in the app and pick AirTrans",
         pipWaitingAudio: "Connected — waiting for video audio…",
         pipListeningLive: "Listening…",
         pipStatusWaiting: "Waiting for screen broadcast…",
@@ -876,7 +876,7 @@ extension Strings {
     )
 
     static let ja = Strings(
-        appTitle: "オフライン字幕",
+        appTitle: "AirTrans",
         offlineBadge: "オフライン",
         settings: "設定",
         captionFrom: "音声",
@@ -1086,7 +1086,7 @@ extension Strings {
     )
 
     static let ko = Strings(
-        appTitle: "오프라인 자막",
+        appTitle: "AirTrans",
         offlineBadge: "오프라인",
         settings: "설정",
         captionFrom: "음성",

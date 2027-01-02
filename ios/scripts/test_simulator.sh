@@ -27,7 +27,7 @@ fail() {
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 IOS_DIR=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 WORKFLOW="$IOS_DIR/../.github/workflows/build-ios.yml"
-BUNDLE_ID=com.bilingual.subtitle
+BUNDLE_ID=com.chenchihwentw.airtrans
 
 # --- 環境檢查（與 build_ipa.sh 相同：xcode-select 指向 Command Line Tools 時改用已安裝的 Xcode，只影響本次執行）---
 SELECTED_DEV_DIR=$(xcode-select -p 2>/dev/null || true)

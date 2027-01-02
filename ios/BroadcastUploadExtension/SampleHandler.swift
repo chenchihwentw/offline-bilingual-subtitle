@@ -16,7 +16,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private static let targetSampleRate: Double = 16000.0
     private static let maxPendingSends = 10
 
-    private let workQueue = DispatchQueue(label: "com.bilingual.subtitle.broadcast.audio", qos: .userInitiated)
+    private let workQueue = DispatchQueue(label: "com.chenchihwentw.airtrans.broadcast.audio", qos: .userInitiated)
     private var connection: NWConnection?
     private var isConnected = false
     private var isConnecting = false

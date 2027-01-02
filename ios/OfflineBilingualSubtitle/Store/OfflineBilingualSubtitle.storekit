@@ -10,32 +10,32 @@
       "internalID" : "6740000001",
       "localizations" : [
         {
-          "description" : "One-time purchase to unlock unlimited recording duration, advanced GGUF models, and SRT/TXT subtitle export.",
-          "displayName" : "Offline Captions Pro",
+          "description" : "One-time purchase to unlock unlimited daily live captions & translation duration. All offline models and features included.",
+          "displayName" : "AirTrans Pro",
           "locale" : "en_US"
         },
         {
-          "description" : "一次買斷解鎖不限時長即時字幕、Qwen3-1.7B 進階大模型與 SRT / TXT 匯出。",
-          "displayName" : "離線雙語字幕 Pro",
+          "description" : "一次買斷永久解除每日 10 分鐘收音與翻譯上限，全離線功能與模型皆完整可用。",
+          "displayName" : "AirTrans Pro",
           "locale" : "zh_TW"
         },
         {
-          "description" : "一次买断解锁不限时实时字幕、Qwen3-1.7B 进阶大模型与 SRT / TXT 导出。",
-          "displayName" : "离线双语字幕 Pro",
+          "description" : "一次买断永久解除每日 10 分钟收音与翻译上限，全离线功能与模型皆完整可用。",
+          "displayName" : "AirTrans Pro",
           "locale" : "zh_CN"
         },
         {
-          "description" : "買い切りで録音時間無制限、高精度モデル、SRT/TXT字幕書き出しを解放します。",
-          "displayName" : "オフライン字幕 Pro",
+          "description" : "買い切りで1日10分の利用上限を永久解除。すべてのオフライン機能とモデルを無制限に利用できます。",
+          "displayName" : "AirTrans Pro",
           "locale" : "ja"
         },
         {
-          "description" : "1회 구매로 무제한 녹음, 고급 번역 모델, SRT/TXT 자막 내보내기를 잠금 해제합니다.",
-          "displayName" : "오프라인 자막 Pro",
+          "description" : "1회 구매로 하루 10분 사용 제한을 영구 해제하고 모든 오프라인 기능과 모델을 무제한 이용하세요.",
+          "displayName" : "AirTrans Pro",
           "locale" : "ko"
         }
       ],
-      "productID" : "com.bilingual.subtitle.pro",
+      "productID" : "com.chenchihwentw.airtrans.pro",
       "referenceName" : "Pro Lifetime Unlock",
       "type" : "NonConsumable"
     }

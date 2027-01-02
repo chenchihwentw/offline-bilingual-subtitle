@@ -1,6 +1,6 @@
 name: OfflineBilingualSubtitle
 options:
-  bundleIdPrefix: com.bilingual
+  bundleIdPrefix: com.chenchihwentw
   developmentLanguage: zh-Hant
   knownRegions:
     - zh-Hant
@@ -36,7 +36,7 @@ targets:
           - "**/*.storekit"
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.bilingual.subtitle
+        PRODUCT_BUNDLE_IDENTIFIER: com.chenchihwentw.airtrans
         PRODUCT_NAME: OfflineBilingualSubtitle
         INFOPLIST_FILE: OfflineBilingualSubtitle/Info.plist
         # 僅針對 iPhone（iPad 仍可用相容模式執行）。須設在 target 層級：
@@ -102,7 +102,7 @@ targets:
       - path: BroadcastUploadExtension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.bilingual.subtitle.BroadcastUpload
+        PRODUCT_BUNDLE_IDENTIFIER: com.chenchihwentw.airtrans.BroadcastUpload
         PRODUCT_NAME: BroadcastUploadExtension
         INFOPLIST_FILE: BroadcastUploadExtension/Info.plist
         TARGETED_DEVICE_FAMILY: "1"
@@ -130,7 +130,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        PRODUCT_BUNDLE_IDENTIFIER: com.bilingual.subtitle.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.chenchihwentw.airtrans.tests
         TARGETED_DEVICE_FAMILY: "1"
 
   # 介面測試：三種語言 × 直式／橫式實際操作並截圖（需要模擬器與模型，見 scripts/test_simulator.sh）
@@ -145,5 +145,5 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        PRODUCT_BUNDLE_IDENTIFIER: com.bilingual.subtitle.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: com.chenchihwentw.airtrans.uitests
         TARGETED_DEVICE_FAMILY: "1"

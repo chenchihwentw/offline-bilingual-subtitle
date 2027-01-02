@@ -41,6 +41,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import com.bilingual.subtitle.BuildConfig
 import com.bilingual.subtitle.MainActivity
 import com.bilingual.subtitle.R
 import com.bilingual.subtitle.ui.withAppLocale
@@ -67,8 +68,8 @@ class MediaProjectionOverlayService : Service() {
         private const val CHANNEL_ID = "offline_internal_audio_caption"
         private const val NOTIFICATION_ID = 4102
 
-        const val ACTION_START = "com.bilingual.subtitle.overlay.ACTION_START"
-        const val ACTION_STOP = "com.bilingual.subtitle.overlay.ACTION_STOP"
+        const val ACTION_START = "${BuildConfig.APPLICATION_ID}.overlay.ACTION_START"
+        const val ACTION_STOP = "${BuildConfig.APPLICATION_ID}.overlay.ACTION_STOP"
 
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"

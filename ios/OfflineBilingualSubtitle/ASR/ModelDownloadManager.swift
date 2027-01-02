@@ -71,7 +71,8 @@ final class ModelDownloadManager: NSObject, ObservableObject {
 
     private override init() {
         super.init()
-        let config = URLSessionConfiguration.background(withIdentifier: "com.bilingual.subtitle.modeldownloads")
+        let sessionId = "\(Bundle.main.bundleIdentifier ?? AppConfig.bundleId).modeldownloads"
+        let config = URLSessionConfiguration.background(withIdentifier: sessionId)
         config.isDiscretionary = false
         config.sessionSendsLaunchEvents = true
         config.allowsCellularAccess = true

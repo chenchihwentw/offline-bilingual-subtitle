@@ -2,10 +2,10 @@ import Foundation
 
 /// 集中管理上架與遠端資源設定（所有外部 URL 集中於此方便替換）
 enum AppConfig {
-    static let bundleId = "com.bilingual.subtitle"
+    static let bundleId = "com.chenchihwentw.airtrans"
 
     /// 一次買斷 Pro（Non-Consumable IAP）Product ID
-    static let proProductId = "com.bilingual.subtitle.pro"
+    static let proProductId = "com.chenchihwentw.airtrans.pro"
 
     /// 免費版每日累計收音時間上限（10 分鐘 = 600 秒），全功能開放、跨日自動重置
     static let freeDailyLimitSeconds = 600

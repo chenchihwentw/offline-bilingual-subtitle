@@ -9,7 +9,7 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.bilingual.subtitle"
+        applicationId = "com.chenchihwentw.airtrans"
         minSdk = 26
         targetSdk = 34
         versionCode = 1

@@ -1,5 +1,7 @@
 package com.bilingual.subtitle.ui
 
+import android.app.ActivityManager
+import android.content.Context
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -72,6 +75,32 @@ import com.bilingual.subtitle.model.SubtitleFontSize
 import com.bilingual.subtitle.overlay.FloatingSubtitleBridge
 import java.io.File
 
+private data class DeviceRamInfo(
+    val displayGb: Int,
+    val tierGb: Int // 6, 8, or 12
+)
+
+private fun readDeviceRamInfo(context: Context): DeviceRamInfo {
+    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+    val memInfo = ActivityManager.MemoryInfo()
+    am?.getMemoryInfo(memInfo)
+    val rawGb = memInfo.totalMem.toDouble() / (1024.0 * 1024.0 * 1024.0)
+    if (rawGb <= 0.0) return DeviceRamInfo(displayGb = 8, tierGb = 8)
+    val roundedGb = kotlin.math.ceil(rawGb).toInt().coerceAtLeast(4)
+    val tierGb = when {
+        rawGb >= 10.5 -> 12
+        rawGb >= 7.0 -> 8
+        else -> 6
+    }
+    return DeviceRamInfo(displayGb = roundedGb, tierGb = tierGb)
+}
+
+private fun formatRamTierBadge(minRamGb: Int): String = when {
+    minRamGb >= 12 -> "12GB+ RAM"
+    minRamGb > 0 -> "${minRamGb}GB RAM"
+    else -> ""
+}
+
 private data class AppLanguageOption(
     val tag: String,
     val nativeLabel: String? // null 表示「跟隨系統」（取用 stringResource）
@@ -110,7 +139,9 @@ fun SettingsAndModelManagerDialog(
     onRescanLocalModels: () -> Unit
 ) {
     val context = LocalContext.current
+    val deviceRamInfo = remember(context) { readDeviceRamInfo(context) }
     var showAdvancedManual by remember { mutableStateOf(false) }
+    var pendingHighRamModel by remember { mutableStateOf<RemoteModelDescriptor?>(null) }
 
     val currentLocaleTag = remember {
         val locales = AppCompatDelegate.getApplicationLocales()
@@ -365,6 +396,23 @@ fun SettingsAndModelManagerDialog(
                     }
                 }
 
+                // 本機 RAM 偵測提示條（協助 6GB / 8GB / 12GB+ 用戶對號入座，避免下載過大模型 OOM 閃退）
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF101929),
+                    border = BorderStroke(1.dp, Color(0xFF213452))
+                ) {
+                    Text(
+                        text = stringResource(R.string.model_device_ram_banner, deviceRamInfo.displayGb),
+                        color = Color(0xFFBAE6FD),
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
+
                 modelManagerState.catalogNotice?.let { notice ->
                     Text(text = notice, color = Color(0xFF94A3B8), fontSize = 11.sp)
                 }
@@ -372,13 +420,20 @@ fun SettingsAndModelManagerDialog(
                 modelManagerState.catalog.forEach { item ->
                     val status = modelManagerState.statuses[item.id] ?: ModelDownloadStatus.Idle
                     val lockedByPro = item.requiresPro && !isPro
+                    val requiredRamGb = item.effectiveMinRamGb
+                    val isRecommendedForDevice = requiredRamGb > 0 && requiredRamGb == deviceRamInfo.tierGb
+                    val exceedsDeviceRam = requiredRamGb > deviceRamInfo.tierGb
                     RemoteModelCard(
                         descriptor = item,
                         status = status,
                         lockedByPro = lockedByPro,
+                        isRecommendedForDevice = isRecommendedForDevice,
+                        exceedsDeviceRam = exceedsDeviceRam,
                         onDownloadOrResume = {
                             if (lockedByPro) {
                                 onOpenPaywall(context.getString(R.string.paywall_trigger_pro_model, item.name))
+                            } else if (exceedsDeviceRam && status !is ModelDownloadStatus.Paused) {
+                                pendingHighRamModel = item
                             } else {
                                 onStartOrResumeDownload(item)
                             }
@@ -577,22 +632,80 @@ fun SettingsAndModelManagerDialog(
             }
         }
     }
+
+    pendingHighRamModel?.let { warnModel ->
+        val tierLabel = formatRamTierBadge(warnModel.effectiveMinRamGb)
+        AlertDialog(
+            onDismissRequest = { pendingHighRamModel = null },
+            containerColor = Color(0xFF151B26),
+            titleContentColor = Color.White,
+            textContentColor = Color(0xFFD0D7E2),
+            title = {
+                Text(
+                    text = stringResource(R.string.model_ram_warning_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(
+                        R.string.model_ram_warning_body,
+                        warnModel.name,
+                        tierLabel,
+                        deviceRamInfo.displayGb
+                    ),
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingHighRamModel = null }) {
+                    Text(stringResource(R.string.model_ram_warning_cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val target = warnModel
+                        pendingHighRamModel = null
+                        onStartOrResumeDownload(target)
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.model_ram_warning_continue),
+                        color = Color(0xFFFBBF24)
+                    )
+                }
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RemoteModelCard(
     descriptor: RemoteModelDescriptor,
     status: ModelDownloadStatus,
     lockedByPro: Boolean,
+    isRecommendedForDevice: Boolean,
+    exceedsDeviceRam: Boolean,
     onDownloadOrResume: () -> Unit,
     onPause: () -> Unit,
     onDelete: () -> Unit
 ) {
     val sizeMb = descriptor.sizeBytes / (1024 * 1024)
+    val requiredRamGb = descriptor.effectiveMinRamGb
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = Color(0xFF101520),
-        border = BorderStroke(1.dp, Color(0xFF222C40))
+        border = BorderStroke(
+            1.dp,
+            when {
+                isRecommendedForDevice -> Color(0xFF22C55E).copy(alpha = 0.55f)
+                exceedsDeviceRam -> Color(0xFFF59E0B).copy(alpha = 0.42f)
+                else -> Color(0xFF222C40)
+            }
+        )
     ) {
         Column(
             modifier = Modifier
@@ -604,7 +717,10 @@ private fun RemoteModelCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = descriptor.name,
@@ -627,6 +743,52 @@ private fun RemoteModelCard(
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                 )
+                            }
+                        }
+                    }
+                    if (requiredRamGb > 0) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = Color(0xFF1E293B)
+                            ) {
+                                Text(
+                                    text = formatRamTierBadge(requiredRamGb),
+                                    color = Color(0xFFCBD5E1),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (isRecommendedForDevice) {
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = Color(0xFF22C55E).copy(alpha = 0.20f)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.model_fit_device_badge),
+                                        color = Color(0xFF86EFAC),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            } else if (exceedsDeviceRam) {
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = Color(0xFFF59E0B).copy(alpha = 0.20f)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.model_ram_caution_badge),
+                                        color = Color(0xFFFCD34D),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }

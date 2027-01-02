@@ -37,8 +37,21 @@ data class RemoteModelDescriptor(
     val summary: String,
     val url: String,
     val fallbackUrl: String?,
-    val files: List<RemoteModelFileItem> = emptyList()
-)
+    val files: List<RemoteModelFileItem> = emptyList(),
+    val minRamGb: Int = 0
+) {
+    /** 依模型檔案或欄位自動推算建議記憶體等級（6 / 8 / 12 GB）；非 LLM 回傳 0 */
+    val effectiveMinRamGb: Int
+        get() {
+            if (minRamGb > 0) return minRamGb
+            if (category != RemoteModelCategory.LLM) return 0
+            return when {
+                sizeBytes >= 800_000_000L -> 12
+                sizeBytes >= 460_000_000L -> 8
+                else -> 6
+            }
+        }
+}
 
 object ModelCatalogParser {
 
@@ -78,7 +91,8 @@ object ModelCatalogParser {
                     summary = obj.optString("summary"),
                     url = obj.optString("url"),
                     fallbackUrl = obj.optString("fallbackUrl").takeIf { it.isNotBlank() },
-                    files = files
+                    files = files,
+                    minRamGb = obj.optInt("minRamGb", 0)
                 )
             )
         }
@@ -127,9 +141,10 @@ object ModelCatalogParser {
             sizeBytes = 397_000_000L,
             sha256 = "",
             requiresPro = false,
-            summary = "超輕量極速離線翻譯模型（免費可用，體積最小）",
+            summary = "超輕量極速離線翻譯模型（6GB RAM 適用，體積最小）",
             url = "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
-            fallbackUrl = null
+            fallbackUrl = null,
+            minRamGb = 6
         ),
         RemoteModelDescriptor(
             id = "qwen35-0.8b-q4km",
@@ -141,9 +156,10 @@ object ModelCatalogParser {
             sizeBytes = 532_500_000L,
             sha256 = "",
             requiresPro = false,
-            summary = "空間與五語平衡推薦模型（免費可用，串流斷句更穩）",
+            summary = "空間與五語平衡推薦模型（8GB RAM 適用，串流斷句更穩）",
             url = "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf",
-            fallbackUrl = null
+            fallbackUrl = null,
+            minRamGb = 8
         ),
         RemoteModelDescriptor(
             id = "hymt2-1.8b-q3km",
@@ -155,9 +171,10 @@ object ModelCatalogParser {
             sizeBytes = 951_000_000L,
             sha256 = "",
             requiresPro = false,
-            summary = "1GB 內專業五語翻譯天花板（速度與準確度最佳）",
+            summary = "1GB 內專業五語翻譯天花板（建議 12GB+ RAM，品質最高）",
             url = "https://huggingface.co/unsloth/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q3_K_M.gguf",
-            fallbackUrl = null
+            fallbackUrl = null,
+            minRamGb = 12
         ),
         RemoteModelDescriptor(
             id = "tts-supertonic3-multilang",

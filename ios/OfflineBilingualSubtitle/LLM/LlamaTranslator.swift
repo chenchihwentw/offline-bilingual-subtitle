@@ -90,7 +90,7 @@ final class LlamaTranslator {
     private static let hyUser = "<\u{FF5C}hy_User\u{FF5C}>"
     private static let hyAssistant = "<\u{FF5C}hy_Assistant\u{FF5C}>"
 
-    private let llmQueue = DispatchQueue(label: "com.bilingual.subtitle.LLMThread", qos: .default)
+    private let llmQueue = DispatchQueue(label: "com.chenchihwentw.airtrans.LLMThread", qos: .default)
     private let bridge = LlamaBridge()
     private var activeConfig: LlamaConfig = .adaptiveDefault()
     private var activeFamily: LlmModelFamily = .qwen35

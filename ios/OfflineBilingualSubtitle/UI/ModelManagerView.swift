@@ -6,6 +6,23 @@ struct ModelManagerView: View {
     @ObservedObject var store: StoreManager
     let onRequestPaywall: (String) -> Void
 
+    @State private var pendingHighRamModel: RemoteModelDescriptor?
+
+    private var deviceDisplayRamGb: Int {
+        max(4, Int(DeviceMemoryProfile.current.physicalRamGB.rounded(.up)))
+    }
+
+    private var deviceRamTierGb: Int {
+        let gb = DeviceMemoryProfile.current.physicalRamGB
+        if gb >= 10.5 { return 12 }
+        if gb >= 7.0 { return 8 }
+        return 6
+    }
+
+    private func ramTierLabel(_ minRamGb: Int) -> String {
+        minRamGb >= 12 ? "12GB+ RAM" : "\(minRamGb)GB RAM"
+    }
+
     var body: some View {
         List {
             Section {
@@ -30,6 +47,12 @@ struct ModelManagerView: View {
             }
 
             Section {
+                Text("model.device_ram_banner \(deviceDisplayRamGb)")
+                    .font(.caption)
+                    .foregroundColor(Theme.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .listRowBackground(Color(hex: 0x101929))
+
                 if let notice = downloadManager.catalogNotice {
                     Text(notice)
                         .font(.caption)
@@ -71,16 +94,42 @@ struct ModelManagerView: View {
         .task {
             await downloadManager.fetchRemoteCatalog()
         }
+        .alert(
+            Text("model.ram_warning_title"),
+            isPresented: Binding(
+                get: { pendingHighRamModel != nil },
+                set: { if !$0 { pendingHighRamModel = nil } }
+            ),
+            presenting: pendingHighRamModel
+        ) { warnModel in
+            Button(role: .cancel) {
+                pendingHighRamModel = nil
+            } label: {
+                Text("model.ram_warning_cancel")
+            }
+            Button {
+                let target = warnModel
+                pendingHighRamModel = nil
+                downloadManager.startOrResumeDownload(target)
+            } label: {
+                Text("model.ram_warning_continue")
+            }
+        } message: { warnModel in
+            Text("model.ram_warning_body \(warnModel.name) \(ramTierLabel(warnModel.effectiveMinRamGb)) \(deviceDisplayRamGb)")
+        }
     }
 
     private func remoteModelRow(_ item: RemoteModelDescriptor) -> some View {
         let status = downloadManager.statuses[item.id] ?? .idle
         let lockedByPro = item.requiresPro && !store.isPro
         let sizeMB = item.sizeBytes / (1024 * 1024)
+        let reqRamGb = item.effectiveMinRamGb
+        let isFitDevice = reqRamGb > 0 && reqRamGb == deviceRamTierGb
+        let exceedsRam = reqRamGb > deviceRamTierGb
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text(item.name)
                             .font(.subheadline.weight(.semibold))
@@ -96,6 +145,31 @@ struct ModelManagerView: View {
                                 .background(Capsule().fill(Theme.warning.opacity(0.18)))
                         }
                     }
+                    if reqRamGb > 0 {
+                        HStack(spacing: 6) {
+                            Text(verbatim: ramTierLabel(reqRamGb))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundColor(Theme.textPrimary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.control))
+                            if isFitDevice {
+                                Text("model.fit_device_badge")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundColor(Theme.okText)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.okBackground))
+                            } else if exceedsRam {
+                                Text("model.ram_caution_badge")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundColor(Theme.warning)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.warning.opacity(0.18)))
+                            }
+                        }
+                    }
                     Text("\(item.summary) · ~\(sizeMB) MB")
                         .font(.caption)
                         .foregroundColor(Theme.textSecondary)
@@ -104,7 +178,7 @@ struct ModelManagerView: View {
 
                 Spacer(minLength: 6)
 
-                actionControl(item: item, status: status, lockedByPro: lockedByPro)
+                actionControl(item: item, status: status, lockedByPro: lockedByPro, exceedsRam: exceedsRam)
             }
 
             statusDetail(item: item, status: status)
@@ -117,7 +191,8 @@ struct ModelManagerView: View {
     private func actionControl(
         item: RemoteModelDescriptor,
         status: ModelDownloadStatus,
-        lockedByPro: Bool
+        lockedByPro: Bool,
+        exceedsRam: Bool
     ) -> some View {
         switch status {
         case .installed:
@@ -155,6 +230,8 @@ struct ModelManagerView: View {
                         localized: "paywall.trigger_pro_model",
                         defaultValue: "此為 Pro 專屬高精準模型，升級一次買斷即可下載使用。"
                     ))
+                } else if exceedsRam && !status.isPaused {
+                    pendingHighRamModel = item
                 } else {
                     downloadManager.startOrResumeDownload(item)
                 }

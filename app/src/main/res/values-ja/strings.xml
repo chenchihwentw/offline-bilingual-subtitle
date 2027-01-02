@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">オフライン二言語字幕</string>
+    <string name="app_name">AirTrans</string>
 
     <string name="common_close">閉じる</string>
     <string name="common_cancel">キャンセル</string>
@@ -11,7 +11,7 @@
     <string name="common_unlocked">解放済み</string>
     <string name="common_pro_badge">PRO</string>
 
-    <string name="main_title">オフライン二言語字幕</string>
+    <string name="main_title">AirTrans</string>
     <string name="main_record_only_status">文字起こし専用（翻訳オフ）</string>
     <string name="main_llm_loading">LLM 読込中</string>
     <string name="main_llm_missing">翻訳モデル未設定</string>
@@ -145,7 +145,7 @@
     <string name="fullscreen_install_tts">システム音声データを導入</string>
 
     <string name="licenses_title">アプリ情報・ライセンス</string>
-    <string name="licenses_summary">バージョン %1$s · 認識・翻訳はすべて端末内で完結し、音声データを収集しません。</string>
+    <string name="licenses_summary">AirTrans バージョン %1$s · 認識・翻訳はすべて端末内で完結し、音声データを収集しません。</string>
 
     <string name="sensitivity_normal">標準</string>
     <string name="sensitivity_high">高感度</string>
@@ -210,9 +210,9 @@
 
     <!-- Model Catalog Localized Summaries -->
     <string name="catalog_summary_sensevoice">中／英／日／韓／広東語の高速音声認識</string>
-    <string name="catalog_summary_qwen3_06b">超軽量・高速オフライン翻訳モデル（無料）</string>
-    <string name="catalog_summary_qwen35_08b">容量と精度のバランス重視翻訳モデル（無料・推奨）</string>
-    <string name="catalog_summary_hymt2_q3km">1GB未満の最高精度5言語翻訳モデル（Pro専用）</string>
+    <string name="catalog_summary_qwen3_06b">超軽量・高速オフライン翻訳（6GB RAM 向け・最小サイズ）</string>
+    <string name="catalog_summary_qwen35_08b">容量と精度のバランス重視翻訳（8GB RAM 向け・推奨）</string>
+    <string name="catalog_summary_hymt2_q3km">1GB未満の最高精度5言語翻訳（12GB+ RAM 推奨）</string>
     <string name="catalog_summary_tts_supertonic3">4言語オフライン音声パック（中／英／日／韓対応）</string>
     <string name="catalog_summary_tts_zh">超軽量・中国語オフライン音声パック（中国語TTS未搭載端末向け）</string>
     <string name="catalog_summary_tts_ko">韓国語オフライン音声パック（韓国語TTS未搭載端末向け）</string>
@@ -229,7 +229,7 @@
     <string name="overlay_waiting_audio">端末の音声再生を待機中…（タップでバー非表示、ドラッグで移動）</string>
     <string name="overlay_listening_live">音声を認識中…</string>
     <string name="overlay_notif_channel">端末音声フローティング字幕</string>
-    <string name="overlay_notif_title">オフライン字幕オーバーレイ実行中</string>
+    <string name="overlay_notif_title">AirTrans フローティング字幕実行中</string>
     <string name="overlay_notif_text">端末の内部音声をオフライン翻訳中</string>
     <string name="overlay_notif_text_locked">誤操作ロック中・ここから解除または停止できます</string>
     <string name="overlay_notif_lock">タッチロック</string>
@@ -241,4 +241,13 @@
     <string name="overlay_snack_capture_canceled">端末音声の取得がキャンセルされました</string>
     <string name="overlay_error_permission_denied">システム音声取得の許可が得られませんでした</string>
     <string name="overlay_error_start_failed">内部音声取得サービスを開始できませんでした</string>
+
+    <!-- Device RAM Matching & OOM Protection -->
+    <string name="model_device_ram_banner">この端末のメモリ: 約 %1$d GB RAM · クラッシュ防止のため「この端末向け」モデルを推奨</string>
+    <string name="model_fit_device_badge">✓ この端末向け</string>
+    <string name="model_ram_caution_badge">⚠ メモリ負荷大</string>
+    <string name="model_ram_warning_title">メモリ不足の注意</string>
+    <string name="model_ram_warning_body">「%1$s」は %2$s 以上を推奨しています。この端末は約 %3$d GB RAM のため、録音と翻訳を同時に行うとクラッシュする可能性があります。「この端末向け」モデルを推奨します。</string>
+    <string name="model_ram_warning_cancel">推奨モデルを選ぶ</string>
+    <string name="model_ram_warning_continue">このままダウンロード</string>
 </resources>

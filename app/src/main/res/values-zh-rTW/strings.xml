@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">離線即時雙語字幕</string>
+    <string name="app_name">AirTrans</string>
 
     <string name="common_close">關閉</string>
     <string name="common_cancel">取消</string>
@@ -11,7 +11,7 @@
     <string name="common_unlocked">全部解鎖</string>
     <string name="common_pro_badge">PRO</string>
 
-    <string name="main_title">離線即時雙語字幕</string>
+    <string name="main_title">AirTrans</string>
     <string name="main_record_only_status">純記錄模式（不耗翻譯算力）</string>
     <string name="main_llm_loading">LLM 載入中</string>
     <string name="main_llm_missing">尚未匯入 LLM 模型</string>
@@ -145,7 +145,7 @@
     <string name="fullscreen_install_tts">前往安裝系統語音包</string>
 
     <string name="licenses_title">關於與開源授權</string>
-    <string name="licenses_summary">版本 %1$s · 辨識與翻譯全程於本機離線運算，不收集語音或個人資料。</string>
+    <string name="licenses_summary">AirTrans 版本 %1$s · 辨識與翻譯全程於本機離線運算，不收集語音或個人資料。</string>
 
     <string name="sensitivity_normal">標準</string>
     <string name="sensitivity_high">高靈敏</string>
@@ -210,9 +210,9 @@
 
     <!-- Model Catalog Localized Summaries -->
     <string name="catalog_summary_sensevoice">中／英／日／韓／粵五語高速辨識</string>
-    <string name="catalog_summary_qwen3_06b">超輕量極速離線翻譯模型（免費，體積最小）</string>
-    <string name="catalog_summary_qwen35_08b">空間與五語平衡推薦模型（免費，串流斷句更穩）</string>
-    <string name="catalog_summary_hymt2_q3km">1GB 內專業五語翻譯天花板（Pro 專屬）</string>
+    <string name="catalog_summary_qwen3_06b">超輕量極速離線翻譯（6GB RAM 適用，體積最小）</string>
+    <string name="catalog_summary_qwen35_08b">空間與五語平衡推薦（8GB RAM 適用，串流斷句更穩）</string>
+    <string name="catalog_summary_hymt2_q3km">1GB 內專業五語翻譯天花板（建議 12GB+ RAM，品質最高）</string>
     <string name="catalog_summary_tts_supertonic3">離線四語語音包（中／英／日／韓一包搞定，解決系統缺語音）</string>
     <string name="catalog_summary_tts_zh">超輕量中文離線語音包（專為日／韓／英文裝置補齊中文朗讀）</string>
     <string name="catalog_summary_tts_ko">韓文離線語音包（缺少系統韓文語音時自動使用）</string>
@@ -229,7 +229,7 @@
     <string name="overlay_waiting_audio">等待手機播放聲音…（點文字可隱藏工具列，長按拖曳位置）</string>
     <string name="overlay_listening_live">聆聽語音中…</string>
     <string name="overlay_notif_channel">手機內部音訊懸浮字幕</string>
-    <string name="overlay_notif_title">離線即時懸浮字幕運作中</string>
+    <string name="overlay_notif_title">AirTrans 懸浮字幕運作中</string>
     <string name="overlay_notif_text">正在擷取手機內部聲音並離線翻譯</string>
     <string name="overlay_notif_text_locked">懸浮字幕已鎖定防誤觸，點此可解鎖或停止</string>
     <string name="overlay_notif_lock">鎖定防誤觸</string>
@@ -241,4 +241,13 @@
     <string name="overlay_snack_capture_canceled">已取消手機內部聲音擷取授權</string>
     <string name="overlay_error_permission_denied">未取得系統音訊擷取授權</string>
     <string name="overlay_error_start_failed">無法啟動手機內部音訊擷取服務</string>
+
+    <!-- Device RAM Matching & OOM Protection -->
+    <string name="model_device_ram_banner">本機記憶體：約 %1$d GB RAM · 建議優先選擇標示「適合本機」的模型，避免翻譯閃退</string>
+    <string name="model_fit_device_badge">✓ 適合本機</string>
+    <string name="model_ram_caution_badge">⚠ 記憶體較吃緊</string>
+    <string name="model_ram_warning_title">記憶體不足風險提示</string>
+    <string name="model_ram_warning_body">「%1$s」建議 %2$s 以上裝置使用。偵測到本機約 %3$d GB RAM，邊錄音邊翻譯可能記憶體不足閃退；建議優先改選標示「適合本機」的模型。</string>
+    <string name="model_ram_warning_cancel">改選適合本機</string>
+    <string name="model_ram_warning_continue">仍要下載</string>
 </resources>

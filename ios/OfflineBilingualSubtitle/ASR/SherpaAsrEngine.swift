@@ -32,7 +32,7 @@ final class SherpaAsrEngine {
     /// 若 VAD 進入說話狀態後轉回靜音超過 0.95 秒卻仍未吐出 segment，主動補定稿避免草稿蒸發
     private static let staleSpeechFinalizeSamples = Int(16000 * 0.95)
 
-    private let asrQueue = DispatchQueue(label: "com.bilingual.subtitle.asr", qos: .userInitiated)
+    private let asrQueue = DispatchQueue(label: "com.chenchihwentw.airtrans.asr", qos: .userInitiated)
     private let bridge = SherpaBridge()
 
     private var currentConfig = ResolvedAsrConfig(

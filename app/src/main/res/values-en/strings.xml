@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Offline Captions</string>
+    <string name="app_name">AirTrans</string>
 
     <string name="common_close">Close</string>
     <string name="common_cancel">Cancel</string>
@@ -11,7 +11,7 @@
     <string name="common_unlocked">Unlocked</string>
     <string name="common_pro_badge">PRO</string>
 
-    <string name="main_title">Offline Captions</string>
+    <string name="main_title">AirTrans</string>
     <string name="main_record_only_status">Record-only mode (no translation load)</string>
     <string name="main_llm_loading">Loading LLM</string>
     <string name="main_llm_missing">No LLM model loaded</string>
@@ -145,7 +145,7 @@
     <string name="fullscreen_install_tts">Install System Voice Data</string>
 
     <string name="licenses_title">About &amp; Licenses</string>
-    <string name="licenses_summary">Version %1$s · All speech recognition and translation run 100%% offline on your device.</string>
+    <string name="licenses_summary">AirTrans v%1$s · All speech recognition and translation run 100%% offline on your device.</string>
 
     <string name="sensitivity_normal">Std</string>
     <string name="sensitivity_high">High</string>
@@ -210,9 +210,9 @@
 
     <!-- Model Catalog Localized Summaries -->
     <string name="catalog_summary_sensevoice">Fast 5-language ASR (ZH / EN / JA / KO / YUE)</string>
-    <string name="catalog_summary_qwen3_06b">Ultra-light fast translator (Free, smallest size)</string>
-    <string name="catalog_summary_qwen35_08b">Balanced 5-language translator (Free, steady streaming)</string>
-    <string name="catalog_summary_hymt2_q3km">Top sub-1GB translation model (Pro)</string>
+    <string name="catalog_summary_qwen3_06b">Ultra-light offline translator (6GB RAM, smallest footprint)</string>
+    <string name="catalog_summary_qwen35_08b">Balanced 5-language translator (8GB RAM, steady streaming)</string>
+    <string name="catalog_summary_hymt2_q3km">Top sub-1GB 5-language quality (12GB+ RAM recommended)</string>
     <string name="catalog_summary_tts_supertonic3">4-language offline TTS pack (ZH / EN / JA / KO) when system TTS is missing</string>
     <string name="catalog_summary_tts_zh">Lightweight Chinese offline TTS pack (for devices without Chinese TTS)</string>
     <string name="catalog_summary_tts_ko">Korean offline TTS pack (auto fallback when system lacks Korean TTS)</string>
@@ -229,7 +229,7 @@
     <string name="overlay_waiting_audio">Waiting for device audio… (tap to hide bar, drag to move)</string>
     <string name="overlay_listening_live">Listening…</string>
     <string name="overlay_notif_channel">Floating Device Audio Subtitles</string>
-    <string name="overlay_notif_title">Offline Floating Subtitles Active</string>
+    <string name="overlay_notif_title">AirTrans Floating Subtitles Active</string>
     <string name="overlay_notif_text">Capturing device audio and translating offline</string>
     <string name="overlay_notif_text_locked">Overlay touch-locked — tap here to unlock or stop</string>
     <string name="overlay_notif_lock">Lock Touch</string>
@@ -241,4 +241,13 @@
     <string name="overlay_snack_capture_canceled">Device audio capture permission canceled</string>
     <string name="overlay_error_permission_denied">System audio capture permission denied</string>
     <string name="overlay_error_start_failed">Failed to start internal audio capture service</string>
+
+    <!-- Device RAM Matching & OOM Protection -->
+    <string name="model_device_ram_banner">Detected ~%1$d GB RAM · Pick the model tagged \"Fits This Device\" to avoid memory crashes</string>
+    <string name="model_fit_device_badge">✓ Fits This Device</string>
+    <string name="model_ram_caution_badge">⚠ High RAM Use</string>
+    <string name="model_ram_warning_title">High Memory Usage Warning</string>
+    <string name="model_ram_warning_body">\"%1$s\" recommends %2$s or higher. Your device has ~%3$d GB RAM, so recording and translating simultaneously may run out of memory. We recommend choosing a model tagged \"Fits This Device\" instead.</string>
+    <string name="model_ram_warning_cancel">Choose Recommended</string>
+    <string name="model_ram_warning_continue">Download Anyway</string>
 </resources>
